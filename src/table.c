@@ -28,6 +28,8 @@ bx_status bx_table_next(bx_table *table)
 {
     if (table->status != BX_OK)
         return table->status;
+    table->error_column = 0;
+    table->error_name = (bx_slice){0};
     bx_slices_clear(&table->row);
     table->raw = (bx_slice){0};
     table->ending = (bx_slice){0};

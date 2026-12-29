@@ -147,7 +147,12 @@ bx_slice bx_line_content(bx_slice line);
 
 /* A table borrows lines exclusively. Do not copy. The first row fixes width.
    If header is true, the first returned row is a nonempty, unique-name
-   header. Names are copied; row fields and ending expire at next/free. */
+   header. Names are copied; row fields and ending expire at next/free.
+   error_column and error_name describe the latest failure only. While status
+   is BX_OK, next() clears both before reading, whatever it then returns, and
+   resolve() replaces them. Free also clears them. error_name borrows the
+   caller's selector bytes, not the table's: keep those bytes alive while
+   reading it, and copy both fields to retain a diagnostic. */
 typedef struct {
     bx_lines *lines;
     uint8_t delimiter;
@@ -164,16 +169,22 @@ typedef struct {
 } bx_table;
 
 bx_table bx_table_init(bx_lines *lines, uint8_t delimiter, int header);
-/* Terminal statuses repeat. On BX_WIDTH, row.len is the observed width. */
+/* Any status but BX_OK is terminal: further calls repeat it and change no
+   table field, diagnostics included. On BX_WIDTH, row.len is the observed width. */
 bx_status bx_table_next(bx_table *table);
 typedef struct {
     size_t index;           /* zero-based unless name is present */
     bx_slice name;          /* borrowed; requires a header */
 } bx_column_ref;
 
-/* Resolve after the first row. On failure records the offending selector. */
+/* Resolve after the first row. BX_NOT_FOUND records either error_column (the
+   one-based position) or error_name, clearing the other. It is not terminal:
+   retry or keep reading. Before the first row, on a terminal table, or for
+   index SIZE_MAX without a name, returns BX_INVALID and leaves both unchanged.
+   Every other outcome clears both. index is unchanged on failure. */
 bx_status bx_table_resolve(bx_table *table, bx_column_ref ref, size_t *index);
-/* After a valid header, resolve an exact name to a zero-based index. */
+/* After a valid header, resolve an exact name to a zero-based index.
+   Never touches the table's diagnostics; index is unchanged on failure. */
 bx_status bx_table_column(const bx_table *table, bx_slice name, size_t *index);
 /* Project the current row in index order, preserving fields and delimiter.
    Preserve the ending except: use CRLF instead of LF if the projection ends

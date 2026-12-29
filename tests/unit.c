@@ -420,6 +420,95 @@ static void tables(void)
     assert(!fclose(f) && !fclose(out));
 }
 
+/* Fail a lookup after the first row, then check what the next read reports. */
+static void check_diagnostics(const char *text, size_t limit, bx_column_ref ref, bx_status expected)
+{
+    FILE *f = tmpfile();
+    assert(f && bx_write(f, literal(text)) == BX_OK);
+    rewind(f);
+    uint8_t scratch[3];
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, limit);
+    bx_table table = bx_table_init(&lines, '\t', 1);
+    assert(bx_table_next(&table) == BX_OK);
+    size_t index = 77;
+    assert(bx_table_resolve(&table, ref, &index) == BX_NOT_FOUND && index == 77);
+    assert(table.status == BX_OK);
+    assert(table.error_column == (ref.name.len ? 0 : ref.index + 1));
+    assert(table.error_name.data == ref.name.data && table.error_name.len == ref.name.len);
+
+    assert(bx_table_next(&table) == expected);
+    assert(!table.error_column && !table.error_name.data && !table.error_name.len);
+    if (expected == BX_OK) {
+        assert(bx_table_resolve(&table, (bx_column_ref){.name = literal("y")}, &index) == BX_OK);
+        assert(index == 1);
+    } else {
+        /* Terminal state is frozen: neither reads nor lookups alter it. */
+        uint64_t line = table.line;
+        size_t actual = table.row.len;
+        const uint8_t *raw = table.raw.data;
+        for (int i = 0; i < 3; ++i) {
+            assert(bx_table_next(&table) == expected && table.status == expected);
+            assert(bx_table_resolve(&table, ref, &index) == BX_INVALID && index == 77);
+            assert(!table.error_column && !table.error_name.data && !table.error_name.len);
+            assert(table.line == line && table.row.len == actual && table.raw.data == raw);
+        }
+    }
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    assert(!fclose(f));
+}
+
+static void diagnostics(void)
+{
+    const bx_column_ref refs[] = {{.index = 9}, {.name = literal("absent")}};
+    for (size_t i = 0; i < 2; ++i) {
+        check_diagnostics("x\ty\na\t1\n", 32, refs[i], BX_OK);
+        check_diagnostics("x\ty\nb\n", 32, refs[i], BX_WIDTH);
+        check_diagnostics("x\ty\n", 32, refs[i], BX_EOF);
+        check_diagnostics("x\ty\nlong\tline\n", 4, refs[i], BX_LIMIT);
+    }
+
+    /* Each lookup on the same row replaces the previous diagnostic. */
+    FILE *f = tmpfile();
+    assert(f && bx_write(f, literal("x\ty\na\t1\n")) == BX_OK);
+    rewind(f);
+    uint8_t scratch[3];
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 32);
+    bx_table table = bx_table_init(&lines, '\t', 1);
+    size_t index = 77;
+    assert(bx_table_next(&table) == BX_OK);
+    assert(bx_table_resolve(&table, refs[0], &index) == BX_NOT_FOUND);
+    assert(table.error_column == 10 && !table.error_name.len);
+    assert(bx_table_resolve(&table, refs[1], &index) == BX_NOT_FOUND && index == 77);
+    assert(!table.error_column && table.error_name.data == refs[1].name.data);
+    /* Malformed references and const lookups leave it alone. */
+    assert(bx_table_resolve(&table, (bx_column_ref){.index = SIZE_MAX}, &index) == BX_INVALID);
+    assert(bx_table_column(&table, literal("other"), &index) == BX_NOT_FOUND);
+    assert(bx_table_column(&table, literal("x"), &index) == BX_OK && index == 0);
+    assert(!table.error_column && table.error_name.data == refs[1].name.data);
+    assert(bx_table_resolve(&table, (bx_column_ref){.index = 1}, &index) == BX_OK && index == 1);
+    assert(!table.error_column && !table.error_name.data && !table.error_name.len);
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+
+    /* A terminal diagnostic recorded by the read itself survives repeats. */
+    rewind(f);
+    assert(bx_write(f, literal("x\tx\n")) == BX_OK);
+    rewind(f);
+    lines = bx_lines_init(&reader, 32);
+    table = bx_table_init(&lines, '\t', 1);
+    for (int i = 0; i < 3; ++i) {
+        assert(bx_table_next(&table) == BX_DUPLICATE_NAME && table.error_column == 2);
+        assert(bx_table_resolve(&table, refs[1], &index) == BX_INVALID);
+        assert(table.error_column == 2 && !table.error_name.len && table.line == 1);
+    }
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    assert(!fclose(f));
+}
+
 static bx_status infer_table(const char *text, bx_schema *schema)
 {
     FILE *f = tmpfile();
@@ -595,6 +684,7 @@ int main(void)
     predicate_selectors();
     schemas();
     tables();
+    diagnostics();
     projections();
     decimals();
     moments();

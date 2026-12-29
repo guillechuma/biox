@@ -73,7 +73,12 @@ printf 'a\r\tx\na\tx\n' | ./bx select -c 1 | ./bx freq --json
 `bx_table_init` borrows a `bx_lines` iterator. `bx_table_next` returns the
 header as the first row when requested. After that first successful read,
 `bx_table_column` resolves a name to a zero-based index. Reuse that index
-on later rows. Fields in `table.row` expire at the next read. Call
+on later rows. Fields in `table.row` expire at the next read. To probe
+optional columns, call `bx_table_resolve`: `BX_NOT_FOUND` records the
+selector in `error_column` or `error_name` and iteration can continue. The
+next lookup or read replaces or clears it, so copy what you need to keep.
+Once a read returns anything but `BX_OK`, repeated reads return the same
+status and diagnostics. Call
 `bx_table_write` with an index array to emit the current row, or just keep
 iterating to validate. Expect `BX_EOF` on success. Call `bx_table_free`
 before freeing the line iterator, including on failure.
