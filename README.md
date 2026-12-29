@@ -164,7 +164,7 @@ To replace a report only when every stage succeeds, use this Bash recipe:
     trap 'rm -f "$tmp"' EXIT
     ./bx filter ages.tsv --header --where 'age >= 30' |
         ./bx stats --header -c expression --json > "$tmp" &&
-        chmod =rw "$tmp" &&
+        chmod '=rw' "$tmp" &&
         mv -f "$tmp" "$out"
 )
 ```
@@ -176,8 +176,9 @@ alone. Correct the row and run it again to publish the report.
   output from being published: `> report.json` truncates the old report
   before any stage has succeeded.
 - The temporary file is in the destination's directory, so `mv` is a rename
-  within one filesystem. `chmod =rw` replaces the private mode set by `mktemp`
-  with your umask default.
+  within one filesystem. `chmod '=rw'` replaces the private mode set by `mktemp`
+  with your umask default. Publishing does not keep the old report's
+  permissions: restrict the mode here if the report must stay private.
 - The trap removes the temporary on failure or Ctrl-C. Other signals can
   leave a stray `report.json.*` file, but never a partial `report.json`.
 
