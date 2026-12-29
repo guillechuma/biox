@@ -33,6 +33,12 @@ features or parity with those projects.
   and machine-readable interfaces.
 - Correctness before optimization. Measure before claiming performance.
 
+Use [principles](../principles.md) and [goals](../goals.md) as hypotheses
+to check, not as findings or evidence of passing. Map relevant findings
+to P/G IDs. Identify any inappropriate or unmeasurable criteria. Keep
+unapproved targets separate from contract violations. The skill evaluations
+are a distinct exercise; do not launch additional agent sessions for them.
+
 ## First steps
 
 1. Record the reviewed commit (`git rev-parse HEAD`), working-tree status,

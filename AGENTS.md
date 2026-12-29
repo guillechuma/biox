@@ -16,6 +16,19 @@ plain delimited tables. The library is the product; `bx` is its first client.
    The [foundation audit prompt](docs/audit/001-foundation-prompt.md) is a
    separate task, not a standing instruction to run an audit.
 
+## Decision workflows
+
+For consequential choices, consult [principles](docs/principles.md) and
+[goals](docs/goals.md). Apply the relevant ones, not a checklist on every
+edit. Distinguish commitments, proposed thresholds and measured results.
+When a decision depends on evidence, use the [research protocol](docs/research/README.md).
+Stay within the requested scope. No skill authorizes extra changes.
+
+In bare Pi, choose the smallest relevant workflow:
+`/skill:design-principles` for trade-offs, `/skill:project-goals` for
+measurable acceptance, or `/skill:empirical-research` for experiments.
+These project-local skills are optional; the documents work without Pi.
+
 ## Design constraints
 
 - Keep public operations usable without the CLI. Put declarations in

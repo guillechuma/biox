@@ -9,6 +9,13 @@ eight commands are `inspect`, `head`, `validate`, `select`, `schema`,
 [README](../README.md) for actual semantics and limitations. This is an
 experimental foundation, not a stable ABI or a release assessment.
 
+## Decision framework
+
+Use the [principles](principles.md) to compare alternatives, the
+[goals](goals.md) to specify evidence and the [research protocol](research/README.md)
+to test uncertain claims. The [skill evaluations](../evals/README.md)
+exercise these workflows separately from the code audit.
+
 ## Next: independent review
 
 Start a fresh session in this checkout and give it this instruction:

@@ -392,6 +392,19 @@ Start with the [contributor guide](AGENTS.md), [roadmap and decisions](docs/road
 and [coding conventions](docs/conventions.md). The next milestone is an
 [independent foundation audit](docs/audit/001-foundation-prompt.md).
 
+The [principles](docs/principles.md), [goals](docs/goals.md) and
+[research protocol](docs/research/README.md) are usable without an agent.
+For bare Pi, start in the repository root. Review the project resources
+before granting trust; restart or use `/reload` after skill edits. Examples:
+
+```text
+/skill:design-principles Should bx_map offer borrowed keys?
+/skill:project-goals What would establish a portable build baseline?
+/skill:empirical-research How should we compare buffered and mapped input?
+```
+
+See [decision evaluations](evals/README.md) for read-only exercises.
+
 ```sh
 make test       # C unit tests and Python 3 CLI integration tests
 make sanitize   # unit and CLI tests with ASan and UBSan
