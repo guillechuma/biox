@@ -30,7 +30,7 @@ calibrate after the audit, not pre-existing release thresholds.
 ## Next: foundation hardening
 
 The [independent audit](audit/001-foundation.md) assessed `c92a6bb`.
-Keep it as a snapshot. Start with projection round trips (H01) in the
+Keep it as a snapshot. Follow the scope and acceptance criteria in the
 [hardening milestone](milestones/001-foundation-hardening.md), using the
 [development workflow](workflow.md). Reassess the evidence before expanding
 features. Start Tier 1 verification during hardening, not at packaging time.

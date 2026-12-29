@@ -49,11 +49,13 @@ by success, width failure or EOF. Repeated terminal results must be stable.
 
 ## H04 — Pipeline and CLI reliability (F03, F08)
 
-Show how to check every pipeline stage before publishing results. Exercise
-late failures, closed consumers and ordinary I/O errors separately. Keep
-streaming and library signal behavior. Compare help, discovery and actual
-commands for aliases, JSON placement, malformed lists and `--` filenames.
-Agree on any diagnostic or exit precedence changes before implementing them.
+- **H04a — Pipeline reliability (F03):** Documentation and tests only.
+  Show how to check every pipeline stage before publishing results. Exercise
+  late failures, closed consumers and ordinary I/O errors separately. Keep
+  streaming and library signal behavior.
+- **H04b — CLI consistency (F08):** Compare help, discovery and actual
+  commands for aliases, JSON placement, malformed lists and `--` filenames.
+  Agree on any diagnostic or exit precedence changes before implementing them.
 
 ## H05 — Durable verification (F06)
 

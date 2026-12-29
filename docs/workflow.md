@@ -6,6 +6,34 @@ ownership or public contract changes, separate implementation from review.
 Pi, Claude Code and Rex are optional. The same handoff works between human
 contributors or across different harnesses.
 
+## Coordinator handoff
+
+Start a fresh session in the main checkout at a task boundary. In either
+harness, send `/coordinate H04a` (substitute the desired task). Only one
+coordinator directs work at a time. A previous session can remain open as
+a reference, not a second dispatcher.
+
+1. **Read only.** Check `git status --short --branch`, `git worktree list`
+   and recent `git log --oneline`. Identify the current HEAD, integrated
+   work and any unfinished work. Don't assume another branch is merged or
+   that a clean checkout means nobody is working.
+2. Read the requested [milestone section](milestones/001-foundation-hardening.md),
+   linked audit finding and relevant current contracts. Use targeted excerpts,
+   not old transcripts. Treat the audit as historical evidence. If the task
+   is missing, ambiguous or already done, ask before choosing another.
+3. Return a short brief: revision and evidence, scope and exclusions,
+   acceptance checks, owners, and the next decision. **Stop for approval.**
+   The bootstrap does not authorize edits, launches, cleanup or integration.
+
+After approval, assign each check once unless independent repetition is
+valuable. Typically the implementer owns regression tests and local builds,
+the reviewer challenges assumptions with targeted probes, and the coordinator
+owns cross-platform checks, relevant sanitizers/fuzzing and integration.
+Use medium effort for routine work and escalate for difficult trade-offs.
+Prefer concise handoffs over repeated terminal captures. If switching mid-task,
+supply active workers, outstanding approvals and uncommitted context explicitly;
+Git does not record them. Keep those notes outside version control.
+
 ## From decision to integration
 
 1. **Scope.** The maintainer decides priorities, compatibility changes and
@@ -47,6 +75,7 @@ command. Claude's role commands require explicit invocation.
 
 | Role | Pi | Claude Code |
 | --- | --- | --- |
+| Coordinate | `/coordinate` | `/coordinate` |
 | Implement | `/implement` | `/biox-implement` |
 | Review | `/review` | `/biox-review` |
 
