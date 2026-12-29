@@ -1,7 +1,8 @@
 # ADR 008 — Focus on three Tier 1 targets
 
 **Status:** Accepted priorities. Minimum versions below are provisional
-validation targets, not verified support claims.
+validation targets, not verified support claims. Upstream Clang on Linux
+ARM64 raised from 14 to 16 after the [H06 matrix](../research/002-tier1-matrix.md).
 
 **Decision.** Prioritize the environments used to run pipelines and develop
 on modern Macs. Tier 1 is the intended continuous test matrix: a known
@@ -20,7 +21,9 @@ passing. Tier 2 is best effort; do not let it delay Tier 1 work.
 Tier 2 system does not promote it to Tier 1.
 
 **Build baseline.** Keep [C17](001-c17.md). Evaluate GCC 11+, upstream
-Clang 14+, Apple Clang 14+, glibc 2.28+, macOS 12+ and GNU Make 3.81+.
+Clang 14+ (16+ on Linux ARM64), Apple Clang 14+, glibc 2.28+, macOS 12+
+and GNU Make 3.81+. On Linux ARM64, Clang 14 and 15 ignore the strict
+floating-point mode the build requests, and `make test` fails.
 These are independent lower-bound candidates, not a promise that every
 combination exists. Check real compiler, SDK, libc and runtime combinations.
 In particular, building on a newer host does not verify its oldest runtime.

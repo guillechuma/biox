@@ -82,7 +82,7 @@ evidence at this revision. This is one run per cell, not continuous coverage.
 The GCC 11 and glibc 2.28 candidates hold on both Linux targets. Upstream
 Clang 14 holds on x86-64 but not on ARM64.
 
-**Recommendation, needs approval:** set the Linux ARM64 floor to Clang 16
+**Recommendation, since adopted in ADR 008:** set the Linux ARM64 floor to Clang 16
 in ADR 008 and keep 14 for x86-64. The alternative, weakening the check or
 silencing the warning, would hide missing strict floating-point support.
 
