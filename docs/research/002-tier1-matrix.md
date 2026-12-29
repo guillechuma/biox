@@ -11,7 +11,7 @@ One `git archive` of the revision, extracted afresh for every compiler and
 target, so no cell reuses build products. Each cell runs `make CC=<cc> test`,
 which includes the public-header consumer (G01), then `make CC=<cc> sanitize`
 and, for Clang, `make CC=<cc> fuzz` (10,000 seeded runs, random seed).
-Default flags. Record exit status and count `warning:` lines.
+Clang 15 on ARM64 ran only `test`. Default flags. Record exit status and count `warning:` lines.
 
 Container cells ran unprivileged and without network. Base images, plus
 their packaged compiler, sanitizer runtime, Make and Python:
@@ -45,7 +45,10 @@ not Apple Clang evidence.
 
 **Leaks.** A deliberate leak was reported in every Linux container
 configuration used for `sanitize` and on the x86-64 host, so a sanitizer pass there includes
-leak detection. On macOS it was not reported: leaks are unmeasured.
+leak detection. The first,
+single-block control missed its leak with Clang 14 on x86-64. A second,
+losing 100 blocks from another function, was reported there (99 of 100).
+On macOS the single-block control was not reported: leaks are unmeasured.
 
 ## Provisional floors
 
@@ -53,7 +56,7 @@ leak detection. On macOS it was not reported: leaks are unmeasured.
 | --- | --- | --- |
 | GCC 11 (11.2.1) with glibc 2.28, Make 4.2.1 | test, sanitize pass | test, sanitize pass |
 | Clang 14 (14.0.6), glibc 2.36 | test, sanitize, fuzz pass | **test, sanitize fail** |
-| Clang 15 (15.0.7), glibc 2.35 | unmeasured | **test fails** |
+| Clang 15 (15.0.7), glibc 2.35 | unmeasured | **test fails**; others not run |
 | Clang 16 (16.0.6), glibc 2.36 | unmeasured | test, sanitize, fuzz pass |
 
 Make 3.81 passed on macOS. Apple Clang 14 and a macOS 12 runtime are
