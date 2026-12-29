@@ -109,9 +109,10 @@ limits, and an example where a nearby term would mean something different.
 ## Outcomes
 
 - **Diagnostic** — on a table, the column position or borrowed selector name
-  explaining the latest failure. A failed lookup's diagnostic lasts until the
-  next lookup, read or free. A terminal read's diagnostic lasts until free.
-  Contrast **status**: a failed lookup does not change the table's status.
+  explaining a failure. A failed resolution's diagnostic lasts until the
+  next valid `bx_table_resolve`, read or free. The read-only lookup
+  `bx_table_column` never changes it. A terminal read's diagnostic lasts
+  until free. A failed resolution does not change the table's status.
 
 `BX_RANGE` means a nonzero number could not be represented as a finite,
 nonzero double.

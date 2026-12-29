@@ -148,11 +148,10 @@ bx_slice bx_line_content(bx_slice line);
 /* A table borrows lines exclusively. Do not copy. The first row fixes width.
    If header is true, the first returned row is a nonempty, unique-name
    header. Names are copied; row fields and ending expire at next/free.
-   error_column and error_name describe the latest failure only. While status
-   is BX_OK, next() clears both before reading, whatever it then returns, and
-   resolve() replaces them. Free also clears them. error_name borrows the
-   caller's selector bytes, not the table's: keep those bytes alive while
-   reading it, and copy both fields to retain a diagnostic. */
+   While status is BX_OK, next() clears error_column and error_name before
+   reading, whatever it then returns. See bx_table_resolve for lookup rules.
+   Free clears both fields. error_name borrows the caller's selector bytes:
+   keep those bytes alive while reading it, or copy the bytes to retain it. */
 typedef struct {
     bx_lines *lines;
     uint8_t delimiter;
