@@ -16,6 +16,17 @@ Use the [principles](principles.md) to compare alternatives, the
 to test uncertain claims. The [skill evaluations](../evals/README.md)
 exercise these workflows separately from the code audit.
 
+## Approved direction
+
+The current 0.x series permits approved breaking changes. Migrate callers
+before removing old paths. Stabilize during 1.0-beta and commit to documented
+source, CLI and machine contracts at 1.0. ABI guarantees remain undecided.
+
+Focus on glibc Linux x86-64 and ARM64 plus macOS ARM64. Establish correctness,
+predictable memory and single-core performance before optional acceleration.
+See the [scorecard](goals.md#performance-scorecard) for measurements to
+calibrate after the audit, not pre-existing release thresholds.
+
 ## Next: independent review
 
 Start a fresh session in this checkout and give it this instruction:
@@ -35,7 +46,7 @@ These are proposed phases, not findings. Reorder them based on the audit.
 | Hardening | Address confirmed correctness, memory, I/O and numerical issues first. | Regression cases demonstrate each fix; relevant tests, sanitizers and fuzz runs pass. |
 | API and architecture | Resolve approved ownership, diagnostic and module-boundary changes. | Public header, examples, glossary and behavior agree; compatibility impact recorded. |
 | Performance | Establish repeatable baselines and profile representative data before optimization. | Before/after results include correctness, throughput and peak memory, including high cardinality and long rows. |
-| Portability and distribution | Exercise GCC and Clang on Linux and macOS where available; plan CI and packaging. | Reproducible clean builds, tested embedding example, supported toolchains and platform dependencies documented. |
+| Portability and distribution | Exercise the Tier 1 compiler matrix and verify provisional floors; plan CI and packaging. | Reproducible clean builds, tested embedding example, supported toolchains and platform dependencies documented. |
 | Features | Choose the next user-driven capability after reviewing readiness. | Specify the library contract, resource bounds, CLI semantics and tests before implementation. |
 
 Candidates for later work include sorting with explicit memory limits,
@@ -51,6 +62,10 @@ support separate from general table and byte-stream semantics.
 - [004 — Streaming data](decisions/004-streaming-data.md)
 - [005 — Concrete before generic](decisions/005-concrete-before-generic.md)
 - [006 — Numerical stability](decisions/006-numerical-stability.md)
+- [007 — Compatibility policy](decisions/007-compatibility-policy.md)
+- [008 — Platform support](decisions/008-platform-support.md)
+- [009 — Performance priorities](decisions/009-performance-priorities.md)
+- [010 — Explicit parallelism](decisions/010-explicit-parallelism.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

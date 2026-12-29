@@ -81,6 +81,21 @@ Turn recurring mistakes into tests, checks or invariants. A comment saying
 judgment cannot be automated, record the evidence and an explicit review
 trigger. Re-run the check after the relevant change (G08–G10).
 
+## P11 — Optimize the baseline before scaling out
+
+Keep a portable single-threaded path. Profile it before adding workers.
+A faster isolated job can slow a scheduler running many jobs; measure both.
+Parallel work must be explicitly requested and preserve ordering, error and
+numerical contracts (G05, G06, G09, [ADR 010](decisions/010-explicit-parallelism.md)).
+
+## P12 — Prefer predictable resources to marginal speed gains
+
+P04 asks what the cost is; P12 decides which cost to accept. Prefer bounded
+streaming over a small speedup that requires retaining a dataset. A modest
+fixed allocation may be worth a reproducible gain. Compare peak memory and
+throughput at different input sizes and key cardinalities before deciding
+(G04, G09, [ADR 009](decisions/009-performance-priorities.md)).
+
 ## Authority and change
 
 Within an approved task, agents can choose local implementation details,

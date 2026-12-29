@@ -39,6 +39,13 @@ to P/G IDs. Identify any inappropriate or unmeasurable criteria. Keep
 unapproved targets separate from contract violations. The skill evaluations
 are a distinct exercise; do not launch additional agent sessions for them.
 
+Apply ADRs 007–010 at the current 0.x stage. Review the four compatibility
+surfaces separately. Identify missing Tier 1 evidence without treating
+provisional minimum versions as verified. Classify workloads before judging
+memory and throughput. Use the [scorecard](../goals.md#performance-scorecard)
+to distinguish measured costs from gaps; do not invent budgets or require
+future SIMD, parallel execution or ABI guarantees for this checkpoint.
+
 ## First steps
 
 1. Record the reviewed commit (`git rev-parse HEAD`), working-tree status,

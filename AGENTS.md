@@ -48,7 +48,11 @@ These project-local skills are optional; the documents work without Pi.
 - Use deterministic CLI output, data on stdout, diagnostics on stderr.
   Keep help, `bx commands --json`, versioned reports and examples in sync.
   Treat changes to public signatures, exit codes or JSON fields as explicit
-  compatibility decisions. The library API is still experimental.
+  compatibility decisions. For approved 0.x breaks, migrate callers, then
+  delete legacy APIs. Follow the [compatibility policy](docs/decisions/007-compatibility-policy.md).
+- Prioritize [Tier 1](docs/decisions/008-platform-support.md). Preserve the
+  serial default. Evaluate throughput alongside predictable memory using
+  the [scorecard](docs/goals.md#performance-scorecard).
 
 ## Verify changes
 
