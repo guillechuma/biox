@@ -33,7 +33,8 @@ bx_status bx_parse_u64(bx_slice s, uint64_t *result);
    whitespace or nonfinite values. Outputs unchanged on failure. */
 bx_status bx_parse_i64(bx_slice s, int64_t *result);
 /* Floating-point contract (ADR 012): binary64 with gradual underflow,
-   masked traps, no unsafe optimizations and stable FE_TONEAREST, including
+   masked traps, dynamic environment support (Clang -ffp-model=strict,
+   GCC -frounding-math), no unsafe optimizations and stable FE_TONEAREST, including
    during stream callbacks. Only rounding is checked. Calls may raise flags.
    Unsupported or unknown rounding returns BX_FENV without changing results
    or accumulators for decimal conversions (including values, literals and
@@ -224,7 +225,10 @@ bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
                     bx_slice missing_token, FILE *out);
 
 const char *bx_type_name(bx_type type);
-/* One field. Empty means unknown; no missing marker is assumed. */
+/* One field. Empty means unknown; no missing marker is assumed.
+   After an optional sign, digits followed by '.', 'e' or 'E', or a leading
+   dot followed by a digit, trigger decimal conversion. Such candidates may
+   return BX_FENV even if the remaining syntax is invalid. */
 bx_status bx_type_infer(bx_slice field, bx_type *out);
 
 typedef struct {

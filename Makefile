@@ -1,7 +1,13 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
 WARN = -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Wshadow
-COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN)
+# Probe the selected compiler, not its name (cc and gcc can both be Clang).
+ifneq ($(shell $(CC) -dM -E -x c /dev/null | grep __clang__),)
+FPFLAGS = -ffp-model=strict
+else
+FPFLAGS = -frounding-math
+endif
+COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN) $(FPFLAGS)
 LIB = build/libbiox.a
 LDLIBS += -lm
 SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c
@@ -26,7 +32,7 @@ build/cli.o build/cli_report.o: src/cli_report.h
 build/cli.o build/cli_table.o: src/cli_table.h
 
 bx: build/cli.o build/cli_table.o build/cli_report.o $(LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CFLAGS) $(FPFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 build/unit: tests/unit.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -34,10 +40,13 @@ build/unit: tests/unit.c $(LIB)
 build/fenv: tests/fenv.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: bx build/unit build/fenv
+build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
+	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+test: bx build/unit build/fenv build/cli-fenv
 	./build/unit
 	./build/fenv
-	python3 tests/cli.py ./bx
+	python3 tests/cli.py ./bx ./build/cli-fenv
 
 sanitize: | build
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
@@ -45,7 +54,8 @@ sanitize: | build
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
 	./build/fenv-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
-	python3 tests/cli.py ./build/bx-san
+	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
+	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san
 
 build/lines-bench: bench/lines.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@

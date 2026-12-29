@@ -61,6 +61,10 @@ static bx_status candidates(bx_slice s, locale_t *locale, unsigned *out)
     }
     if (s.data[pos] != '.' && s.data[pos] != 'e' && s.data[pos] != 'E')
         return BX_OK;
+    /* Without leading digits only .DIGIT can start a decimal. */
+    if (pos == start && (s.data[pos] != '.' || pos + 1 == s.len ||
+                         s.data[pos + 1] < '0' || s.data[pos + 1] > '9'))
+        return BX_OK;
     double value;
     bx_status status = bx_decimal_field(s, locale, &value);
     if (status == BX_OK)

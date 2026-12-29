@@ -19,6 +19,19 @@ def run(*args, data=b"", code=0, cwd=None):
     return p.stdout
 
 
+# The second executable enters the same CLI under downward rounding.
+if len(sys.argv) > 2:
+    for data in [b"", b"key\tn\nk\t1.0\n"]:
+        with tempfile.TemporaryFile() as stream:
+            stream.write(data)
+            stream.seek(0)
+            p = subprocess.run([sys.argv[2], "stats", "--header", "-c", "n", "--json"],
+                               stdin=stream, capture_output=True, timeout=5)
+            assert p.returncode == 1 and not p.stdout and stream.tell() == 0, p
+            error = json.loads(p.stderr)["error"]
+            assert error["code"] == 1 and "round-to-nearest" in error["message"]
+
+
 for data in [b"", b"\n\n", b"a\x00b\r\nz", b"x" * 65535 + b"\nend", b"x" * 200000]:
     report = json.loads(run("inspect", "--json", "-", data=data))
     n = data.count(b"\n")

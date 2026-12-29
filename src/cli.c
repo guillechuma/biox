@@ -3,6 +3,7 @@
 #include "cli_table.h"
 
 #include <errno.h>
+#include <fenv.h>
 #include <inttypes.h>
 #include <string.h>
 
@@ -219,6 +220,10 @@ int main(int argc, char **argv)
         return fail(2, "named columns require --header", json);
     if (project && !columns)
         return fail(2, "select requires --columns LIST", 0);
+
+    /* Named stats resolve the header before entering bx_numeric_read. */
+    if (numeric && !grouped && name && fegetround() != FE_TONEAREST)
+        return fail(1, bx_status_string(BX_FENV), json);
 
     FILE *in = !path || !strcmp(path, "-") ? stdin : fopen(path, "rb");
     if (!in)

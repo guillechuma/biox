@@ -230,14 +230,23 @@ Population spread needs one value; sample spread needs two. Undefined
 statistics print as `NA` or JSON `null`.
 
 Library callers must use binary64 with gradual underflow, masked traps,
-safe compiler settings and stable round-to-nearest (`FE_TONEAREST`), even
+stable round-to-nearest (`FE_TONEAREST`) and no unsafe optimizations, even
 during stream callbacks. Only rounding is checked; calls may raise exception
-flags. Decimal conversions (including literals and inference) and moment
+flags. The Makefile enables dynamic floating-point environments. Compile
+client code that changes or runs under nondefault modes with
+`-ffp-model=strict` (Clang) or `-frounding-math` (GCC) too; including
+`biox.h` does not change compiler settings.
+
+Decimal conversions (including literals and inference) and moment
 operations return `BX_FENV` for unsupported or unknown rounding, preserving
 results. Numeric and grouped stats, schema and numeric filters (including
 integer predicates) reject before reading or writing, even on empty input.
 Integer parsing, comparisons of parsed values and nonnumeric filters are
-unaffected. Update exhaustive status handlers for the appended enum value;
+unaffected. Single-field inference skips decimal conversion for text like
+`example` or `.name`. After an optional sign, digits followed by a dot or
+exponent marker, or a dot followed by a digit, start a decimal candidate.
+Even malformed candidates such as `1e+` can therefore return `BX_FENV`.
+Update exhaustive status handlers for the appended enum value;
 see [ADR 012](docs/decisions/012-floating-point-environment.md).
 
 For library use, `bx_numeric_read` accepts a `bx_selection`, a missing-marker

@@ -39,6 +39,12 @@ static void scalar(int mode)
     assert(bx_type_infer(S("1.5"), &type) == expected);
     assert(type == (nearest ? BX_TYPE_F64 : BX_TYPE_BOOL));
     assert(bx_type_infer(S("42"), &type) == BX_OK && type == BX_TYPE_I64);
+    assert(bx_type_infer(S("example"), &type) == BX_OK && type == BX_TYPE_TEXT);
+    assert(bx_type_infer(S(".name"), &type) == BX_OK && type == BX_TYPE_TEXT);
+    assert(bx_type_infer(S("-.5"), &type) == expected);
+    assert(type == (nearest ? BX_TYPE_F64 : BX_TYPE_TEXT));
+    assert(bx_type_infer(S("1e+"), &type) == expected);
+    assert(type == BX_TYPE_TEXT);
     bx_value v;
     assert(bx_value_parse(S("1"), BX_TYPE_I64, &v) == BX_OK);
     bx_predicate p;
@@ -141,6 +147,10 @@ int main(void)
 {
     fenv_t original;
     assert(fegetenv(&original) == 0);
+    /* Ordinary arithmetic must observe dynamic rounding in this build. */
+    assert(fesetround(FE_UPWARD) == 0);
+    double one = 1.0, step = 0x1p-54;
+    assert(one + step > one);
     bx_groups groups = {0};
     bx_schema schema = {0};
     const int modes[] = {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO};
