@@ -1,5 +1,10 @@
 import json
 import math
+import os
+import re
+import shlex
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -323,4 +328,177 @@ for err in selected(str(2**64 - 1), data, code=3):
     assert b"missing column" in err
 # Counts are not selectors and keep the integer parser's precedence.
 assert b"exceeds" in run("head", "-n", huge + "x", code=2)
+
+
+# Pipeline reliability: late failures, closed consumers and write errors are
+# different events. Keep the three groups separate. Timeouts only bound hangs.
+TIMEOUT = 30
+
+
+def sigpipe(disposition):
+    """Set a child's SIGPIPE explicitly: Python ignores it, then restores it."""
+    return dict(restore_signals=False,
+                preexec_fn=lambda: signal.signal(signal.SIGPIPE, disposition))
+
+
+def pipeline(*stages, data):
+    """Run stages concurrently; return their statuses, stderrs and final stdout."""
+    children, upstream = [], None
+    with tempfile.TemporaryDirectory() as d:
+        source, sink = Path(d, "in"), Path(d, "out")
+        source.write_bytes(data)
+        logs = [Path(d, f"err{i}") for i in range(len(stages))]
+        try:
+            for i, args in enumerate(stages):
+                with (upstream or open(source, "rb")) as stdin, open(logs[i], "wb") as stderr, \
+                        open(sink, "wb") as last:
+                    # Leaving this block drops our read end: only the child keeps it.
+                    child = subprocess.Popen(
+                        args, stdin=stdin, stderr=stderr,
+                        stdout=last if i == len(stages) - 1 else subprocess.PIPE,
+                        **sigpipe(signal.SIG_DFL))
+                children.append(child)
+                upstream = child.stdout
+            statuses = [child.wait(timeout=TIMEOUT) for child in children]
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                if child.stdout:
+                    child.stdout.close()
+        return statuses, [log.read_bytes() for log in logs], sink.read_bytes()
+
+
+def shell_block(shell, block, cwd):
+    """Run a README block, returning its status and interleaved output."""
+    with tempfile.TemporaryFile() as output:
+        child = subprocess.Popen([shell, "-c", block], cwd=cwd, stdin=subprocess.DEVNULL,
+                                 stdout=output, stderr=output, start_new_session=True,
+                                 **sigpipe(signal.SIG_DFL))
+        try:
+            status = child.wait(timeout=TIMEOUT)
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)  # The stages too, not just Bash.
+                child.wait()
+        output.seek(0)
+        return status, output.read()
+
+
+def assert_write_error(args, p):
+    assert p.returncode == 4, (args, p)
+    if "--json" in args:
+        error = json.loads(p.stderr)["error"]
+        assert error.pop("errno") and error == dict(code=4, message="cannot write stdout"), p
+    else:
+        assert p.stderr.startswith(b"bx: cannot write stdout (stdout): "), (args, p)
+        assert p.stderr.count(b"\n") == 1, (args, p)
+
+
+def test_late_failure():
+    keep = [bx, "filter", "--header", "--where", "age >= 30"]
+    summarize = [bx, "stats", "--header", "-c", "expression", "--json"]
+    with tempfile.TemporaryDirectory() as d:
+        partial = Path(d, "partial")
+        statuses, errors, out = pipeline(keep, ["tee", str(partial)], summarize,
+                                         data=b"age\texpression\n31\t4\nbad\t10\n45\t6\n")
+        assert statuses == [3, 0, 0], (statuses, errors)
+        assert partial.read_bytes() == b"age\texpression\n31\t4\n"
+    assert b"line 3, column 1: invalid number" in errors[0] and errors[1:] == [b"", b""], errors
+    assert json.loads(out) == dict(schema_version=1, sample=False, count=1, missing=0, min=4,
+                                   max=4, sum=4, mean=4, variance=0, stddev=0)
+
+
+def test_readme_recipe():
+    """Run the README's own text, so that it cannot drift from what is tested."""
+    readme = Path(__file__).resolve().parent.parent.joinpath("README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## Check pipelines\n")[1].split("\n## ")[0]
+    blocks = re.findall(r"^```(\w+)\n(.*?)^```$", section, re.M | re.S)
+    assert [language for language, _ in blocks] == ["bash", "text", "bash"], blocks
+    (_, statuses), (_, transcript), (_, recipe) = blocks
+
+    # macOS has an old /bin/bash, often with a newer one first in PATH.
+    shells = {os.path.realpath(p) for p in [shutil.which("bash"), "/bin/bash"]
+              if p and os.path.exists(p)}
+    assert shells, "bash not found: it is required to test the README pipeline recipe"
+    for shell in sorted(shells):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as seen:
+            # Each stage lists the directory first, to show where output is staged.
+            wrapper, table, report = Path(d, "bx"), Path(d, "ages.tsv"), Path(d, "report.json")
+            wrapper.write_text(f'#!/bin/sh\nls > {shlex.quote(seen)}/"$1"\n'
+                               f'exec {shlex.quote(bx)} "$@"\n')
+            wrapper.chmod(0o755)
+            files = ["ages.tsv", "bx", "report.json"]
+
+            status, output = shell_block(shell, statuses, d)
+            assert status == 0 and output.decode() == transcript, (shell, status, output)
+
+            # The table still has its bad row. The recipe must publish nothing.
+            report.write_bytes(b"old\n")
+            old = report.stat()
+            status, output = shell_block(shell, recipe, d)
+            assert status == 3 and output.decode() == transcript.splitlines(True)[0], (shell, status, output)
+            assert report.read_bytes() == b"old\n" and report.stat().st_ino == old.st_ino
+            assert sorted(os.listdir(d)) == files, (shell, os.listdir(d))
+
+            table.write_bytes(b"age\texpression\n31\t4\n20\t9\n45\t10\n")
+            status, output = shell_block(shell, recipe, d)
+            assert status == 0 and output == b"", (shell, status, output)
+            result = json.loads(report.read_bytes())
+            assert result["count"] == 2 and result["mean"] == 7
+            assert sorted(os.listdir(d)) == files, (shell, os.listdir(d))
+            # Renamed from a sibling rather than rewritten, with ordinary permissions.
+            assert report.stat().st_ino != old.st_ino and report.stat().st_mode == old.st_mode
+            for stage in ["filter", "stats"]:
+                staged = set(Path(seen, stage).read_text().split()) - set(files)
+                assert len(staged) == 1 and staged.pop().startswith("report.json."), (shell, stage)
+
+
+def test_closed_consumer():
+    # The report fails at the final flush, the longer stream while filtering.
+    for args, data in [(("inspect", "--json"), b"a\n"),
+                       (("filter", "--where", "1 > 0"), b"1\n" * 500000)]:
+        for disposition in [signal.SIG_DFL, signal.SIG_IGN]:
+            read, write = os.pipe()
+            os.close(read)  # Before launch: no race with the first write.
+            try:
+                p = subprocess.run([bx, *args], input=data, stdout=write, stderr=subprocess.PIPE,
+                                   timeout=TIMEOUT, **sigpipe(disposition))
+            finally:
+                os.close(write)
+            if disposition == signal.SIG_DFL:
+                assert p.returncode == -signal.SIGPIPE and p.stderr == b"", (args, p)
+            else:
+                assert_write_error(args, p)
+
+
+def test_early_consumer():
+    # 8 MiB cannot fit in the pipe, so the filter must still be writing.
+    statuses, errors, out = pipeline([bx, "filter", "--where", "1 > 0"], [bx, "head", "-n", "1"],
+                                     data=b"1\n" * (4 << 20))
+    assert statuses == [-signal.SIGPIPE, 0] and errors == [b"", b""], (statuses, errors)
+    assert out == b"1\n"
+
+
+def test_write_error():
+    # A read-only descriptor rejects writes on every platform, even for root.
+    with open(os.devnull, "rb") as unwritable:
+        for args, data in [(("inspect",), b"1\n"), (("inspect", "--json"), b"1\n"),
+                           (("stats", "--json"), b"1\n"), (("head",), b"1\n"),
+                           (("filter", "--where", "1 > 0"), b"1\n"),
+                           (("filter", "--where", "1 > 0"), b"1\n" * 500000)]:
+            p = subprocess.run([bx, *args], input=data, stdout=unwritable,
+                               stderr=subprocess.PIPE, timeout=TIMEOUT)
+            assert_write_error(args, p)
+
+
+# 1. Late failure.
+test_late_failure()
+test_readme_recipe()
+# 2. Closed consumer.
+test_closed_consumer()
+test_early_consumer()
+# 3. Ordinary write error.
+test_write_error()
 print("CLI tests passed")

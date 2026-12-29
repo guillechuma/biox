@@ -18,7 +18,7 @@ printf 'a\nb' | ./bx inspect --json
 
 All file operations accept one file, `-`, or omitted input for stdin. Use `--` before a filename beginning with a dash. `inspect` counts LF bytes as newlines and includes a nonempty final fragment in the line count. Empty input has zero lines. `head` copies up to N lines (default 10) without changing CRLF, embedded NULs, or missing final newlines. Neither `head` nor `inspect` buffers whole lines or files.
 
-Results go to stdout; diagnostics go to stderr. `inspect --json`, `validate --json`, `schema --json`, `stats --json` and `freq --json` emit versioned JSON objects and use JSON diagnostics after the flag is parsed. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data.
+Results go to stdout; diagnostics go to stderr. `inspect --json`, `validate --json`, `schema --json`, `stats --json` and `freq --json` emit versioned JSON objects and use JSON diagnostics after the flag is parsed. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data. In a pipeline, [check every stage](#check-pipelines).
 
 ## Validate tables and select columns
 
@@ -127,10 +127,76 @@ There is no general expression evaluator. Chain filters for successive tests:
     ./bx stats --header -c expression
 ```
 
+The shell normally reports only the last status. [Check every stage](#check-pipelines)
+before using the result.
+
 In C, parse a borrowed expression with `bx_predicate_parse` and pass it to
 `bx_filter` with a fresh `bx_table`, a missing-marker slice and output stream.
 For individual typed scalars use `bx_value_parse`, `bx_compare` and
 `bx_predicate_test`. Keep the expression alive while using its predicate.
+
+## Check pipelines
+
+When an upstream stage fails, the next one just sees the end of its input.
+It can succeed with a plausible report on partial data. In Bash, `PIPESTATUS`
+holds the status of every stage. Read it in the very next command:
+
+```bash
+printf 'age\texpression\n31\t4\nbad\t10\n' > ages.tsv
+./bx filter ages.tsv --header --where 'age >= 30' |
+    ./bx stats --header -c expression --json
+echo "${PIPESTATUS[@]}"
+```
+
+```text
+bx: ages.tsv: line 3, column 1: invalid number
+{"schema_version":1,"sample":false,"count":1,"missing":0,"min":4,"max":4,"sum":4,"mean":4,"variance":0,"stddev":0}
+3 0
+```
+
+To replace a report only when every stage succeeds, use this Bash recipe:
+
+```bash
+(
+    set -o pipefail
+    out=report.json
+    tmp=$(mktemp "$out.XXXXXX") || exit
+    trap 'rm -f "$tmp"' EXIT
+    ./bx filter ages.tsv --header --where 'age >= 30' |
+        ./bx stats --header -c expression --json > "$tmp" &&
+        chmod =rw "$tmp" &&
+        mv -f "$tmp" "$out"
+)
+```
+
+With the bad row above it exits 3 and leaves any existing `report.json`
+alone. Correct the row and run it again to publish the report.
+
+- `pipefail` reports a failure in any stage. Alone, it does not stop partial
+  output from being published: `> report.json` truncates the old report
+  before any stage has succeeded.
+- The temporary file is in the destination's directory, so `mv` is a rename
+  within one filesystem. `chmod =rw` replaces the private mode set by `mktemp`
+  with your umask default.
+- The trap removes the temporary on failure or Ctrl-C. Other signals can
+  leave a stray `report.json.*` file, but never a partial `report.json`.
+
+Not every `sh` has `pipefail`; dash in Debian 12 rejects it. `PIPESTATUS` is
+not portable either. Without them, run the recipe with Bash, or write each
+stage to a temporary file and check its status before starting the next.
+
+### Signals and early consumers
+
+Exit codes 0–4 apply only when `bx` exits by itself. If the consumer closes
+the pipe, writing to it normally kills `bx` with SIGPIPE and no diagnostic.
+Shells show 141 (128 + 13); Python's `subprocess` returns -13. If `bx`
+inherits SIGPIPE as ignored, it reports a write error and exits 4 instead.
+
+Some consumers stop early on purpose, such as `| ./bx head -n 1`. An upstream
+stage that is still writing then dies of SIGPIPE, and `pipefail` reports a
+failure even though the output is right. Whether this happens depends on input
+size and timing. Check `PIPESTATUS` instead, and accept 141 only from stages
+upstream of a deliberate early consumer. Input they never read is unchecked.
 
 ## Infer column types
 
@@ -451,7 +517,7 @@ before granting trust; restart or use `/reload` after skill edits. Examples:
 See [decision evaluations](evals/README.md) for read-only exercises.
 
 ```sh
-make test       # C unit, numerical accuracy and Python 3 CLI integration tests
+make test       # C unit, numerical accuracy and CLI integration tests (Python 3, Bash)
 make sanitize   # unit, numerical accuracy and CLI tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
