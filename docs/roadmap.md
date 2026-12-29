@@ -27,19 +27,17 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
-## Next: independent review
+## Next: foundation hardening
 
-Start a fresh session in this checkout and give it this instruction:
+The [independent audit](audit/001-foundation.md) assessed `c92a6bb`.
+Keep it as a snapshot. Start with projection round trips (H01) in the
+[hardening milestone](milestones/001-foundation-hardening.md), using the
+[development workflow](workflow.md). Reassess the evidence before expanding
+features. Start Tier 1 verification during hardening, not at packaging time.
 
-> Read docs/audit/001-foundation-prompt.md and perform that audit only.
+## Engineering phases
 
-The expected report is `docs/audit/001-foundation.md`. It is intentionally
-absent until the review. Record the reviewed commit in the report. Discuss
-the evidence and approve a scoped plan before starting remediation.
-
-## After review
-
-These are proposed phases, not findings. Reorder them based on the audit.
+These phases can overlap; the milestone defines the immediate scope.
 
 | Phase | Work | Evidence to move on |
 | --- | --- | --- |

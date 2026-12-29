@@ -16,6 +16,11 @@ plain delimited tables. The library is the product; `bx` is its first client.
    The [foundation audit prompt](docs/audit/001-foundation-prompt.md) is a
    separate task, not a standing instruction to run an audit.
 
+For delegated work, follow the [development workflow](docs/workflow.md)
+and the [hardening milestone](docs/milestones/001-foundation-hardening.md).
+Only the coordinator delegates. A task brief authorizes only its stated
+scope; independent reviewers report findings without fixing them.
+
 ## Decision workflows
 
 For consequential choices, consult [principles](docs/principles.md) and
