@@ -20,6 +20,13 @@ Merge order can change low bits. Avoid fast-math and use a fixed merge
 order for reproducibility. Distinguish missing observations, undefined
 statistics, malformed input and arithmetic failure.
 
+**Accuracy note (H02b).** "Low bits" above describes well-conditioned sums,
+where the sum of magnitudes is comparable to the magnitude of the sum.
+Under severe cancellation, merge order can change the entire result and a
+single pass can be just as wrong ([audit F05](../audit/001-foundation.md)).
+A fixed merge order gives repeatability, not accuracy. The decision is
+unchanged; `tests/accuracy.py` records errors against exact references.
+
 **Revisit when** reference comparisons reveal unacceptable error, exact
 arithmetic is required, or parallel execution changes reproducibility
 requirements. Test cancellation, large offsets, extreme magnitudes, missing

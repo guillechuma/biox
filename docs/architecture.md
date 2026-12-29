@@ -98,8 +98,14 @@ squared deviation when only the normalized variance fits. A separate
 Neumaier compensated sum is used for reported sum and mean.
 
 Accumulate disjoint partitions independently, then merge in a fixed order
-for repeatability. Floating-point addition is not associative: different
-merge trees can differ in low bits. This is not arbitrary precision. An
+for repeatability, not accuracy. Floating-point addition is not associative,
+and one compensation term cannot recover every cancellation. When the sum
+of magnitudes is close to the magnitude of the sum, different merge trees
+typically agree to the last few bits. When it is vastly larger, any tree,
+including a single pass, can lose every digit: `1e100, 1e50, 1, -1e50, -1e100`
+sums exactly to 1, but bx returns 0 or 1 depending on the split. Judge
+results near zero by absolute error. `tests/accuracy.py` measures both cases
+against exact sums of the binary64 inputs. This is not arbitrary precision. An
 overflowing intermediate sum or mean difference rejects the update even
 if later cancellation could have helped. Undefined statistics use zero
 placeholders in C, interpreted using count and sample mode. A nonzero

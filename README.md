@@ -224,6 +224,12 @@ hex, NaN and infinity are errors. Conversion rounds to binary64; integers
 above 2^53 are not all exactly representable. Values that overflow or round
 from nonzero to zero are rejected. No partial summary is emitted on error.
 
+Sums use compensated binary64 arithmetic, not exact arithmetic. Large values
+that nearly cancel can leave a sum and mean with no correct digits, without
+an error: `1e100, 1e50, 1, -1e50, -1e100` reports 0, not 1. In C, merging
+partitions can change such results. A fixed merge order makes them
+repeatable, not accurate.
+
 Population variance divides by the valid count n. `--sample` uses n-1.
 With no valid values, sum is zero and min, max and mean are undefined.
 Population spread needs one value; sample spread needs two. Undefined
@@ -436,7 +442,7 @@ before granting trust; restart or use `/reload` after skill edits. Examples:
 See [decision evaluations](evals/README.md) for read-only exercises.
 
 ```sh
-make test       # C unit tests and Python 3 CLI integration tests
+make test       # C unit, numerical accuracy and Python 3 CLI integration tests
 make sanitize   # unit and CLI tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables

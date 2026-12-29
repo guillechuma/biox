@@ -40,12 +40,16 @@ build/unit: tests/unit.c $(LIB)
 build/fenv: tests/fenv.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+build/accuracy: tests/accuracy.c $(LIB)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
 	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: bx build/unit build/fenv build/cli-fenv
+test: bx build/unit build/fenv build/accuracy build/cli-fenv
 	./build/unit
 	./build/fenv
+	python3 tests/accuracy.py ./build/accuracy
 	python3 tests/cli.py ./bx ./build/cli-fenv
 
 sanitize: | build
