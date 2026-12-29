@@ -1,0 +1,50 @@
+# biox roadmap
+
+## Foundation checkpoint
+
+The static library and CLI currently cover byte streams, delimited tables,
+typed comparisons, schema inference and single-pass aggregations. The
+eight commands are `inspect`, `head`, `validate`, `select`, `schema`,
+`filter`, `freq` and `stats` (including grouped summaries). See the
+[README](../README.md) for actual semantics and limitations. This is an
+experimental foundation, not a stable ABI or a release assessment.
+
+## Next: independent review
+
+Start a fresh session in this checkout and give it this instruction:
+
+> Read docs/audit/001-foundation-prompt.md and perform that audit only.
+
+The expected report is `docs/audit/001-foundation.md`. It is intentionally
+absent until the review. Record the reviewed commit in the report. Discuss
+the evidence and approve a scoped plan before starting remediation.
+
+## After review
+
+These are proposed phases, not findings. Reorder them based on the audit.
+
+| Phase | Work | Evidence to move on |
+| --- | --- | --- |
+| Hardening | Address confirmed correctness, memory, I/O and numerical issues first. | Regression cases demonstrate each fix; relevant tests, sanitizers and fuzz runs pass. |
+| API and architecture | Resolve approved ownership, diagnostic and module-boundary changes. | Public header, examples, glossary and behavior agree; compatibility impact recorded. |
+| Performance | Establish repeatable baselines and profile representative data before optimization. | Before/after results include correctness, throughput and peak memory, including high cardinality and long rows. |
+| Portability and distribution | Exercise GCC and Clang on Linux and macOS where available; plan CI and packaging. | Reproducible clean builds, tested embedding example, supported toolchains and platform dependencies documented. |
+| Features | Choose the next user-driven capability after reviewing readiness. | Specify the library contract, resource bounds, CLI semantics and tests before implementation. |
+
+Candidates for later work include sorting with explicit memory limits,
+compressed streams, format identification and metadata, and language
+bindings. None requires a new framework by default. Keep biological format
+support separate from general table and byte-stream semantics.
+
+## Architecture decisions
+
+- [001 — C17 baseline](decisions/001-c17.md)
+- [002 — Library first](decisions/002-library-first.md)
+- [003 — Memory ownership](decisions/003-memory-ownership.md)
+- [004 — Streaming data](decisions/004-streaming-data.md)
+- [005 — Concrete before generic](decisions/005-concrete-before-generic.md)
+- [006 — Numerical stability](decisions/006-numerical-stability.md)
+
+New records should state the decision, alternatives, consequences and a
+reason to revisit it. When a decision changes, link the superseding record
+rather than silently rewriting its rationale.

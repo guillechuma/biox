@@ -1,0 +1,65 @@
+# Working on biox
+
+biox is a C17 library for streaming data analysis, with bioinformatics as
+the long-term focus. The current implementation handles byte streams and
+plain delimited tables. The library is the product; `bx` is its first client.
+
+## Start here
+
+1. Check `git status --short`. Preserve existing work. Read the requested
+   task before changing anything; an audit is not permission to fix findings.
+2. Read [the public API](include/biox.h) and the relevant
+   [README examples](README.md), [glossary](docs/glossary.md),
+   [architecture](docs/architecture.md) and [conventions](docs/conventions.md).
+3. See [the roadmap](docs/roadmap.md) for priorities and links to the
+   decisions behind them. Treat decisions as context, not proof of correctness.
+   The [foundation audit prompt](docs/audit/001-foundation-prompt.md) is a
+   separate task, not a standing instruction to run an audit.
+
+## Design constraints
+
+- Keep public operations usable without the CLI. Put declarations in
+  `include/biox.h`, implementation in `src/`, and argument handling and
+  presentation in `src/cli*.c`. Keep the library free of process exits,
+  diagnostics and mutable global state. Explicit output streams are fine.
+- Prefer small, concrete primitives. Separate transformations from I/O.
+  Mutate caller-owned state explicitly rather than hiding state in helpers.
+- Borrow for processing; own for retention. Document lifetimes, allocation,
+  invalidation and failure behavior. Check allocation arithmetic. Never
+  assume input bytes are NUL-terminated, valid UTF-8 or seekable.
+- Preserve exact input semantics unless the user requests transformation.
+  State memory costs in terms of line length, field count and distinct keys.
+  Do not call a streaming algorithm constant-space without checking.
+- Keep C17 and minimal dependencies. Isolate platform APIs. Don't use
+  fast-math, silently coerce numeric types or rely on map traversal order.
+- Use deterministic CLI output, data on stdout, diagnostics on stderr.
+  Keep help, `bx commands --json`, versioned reports and examples in sync.
+  Treat changes to public signatures, exit codes or JSON fields as explicit
+  compatibility decisions. The library API is still experimental.
+
+## Verify changes
+
+Run from the checkout root. Build products are `bx` and `build/libbiox.a`.
+Update the Makefile source list and header dependencies for new modules.
+
+| Command | Purpose |
+| --- | --- |
+| `make` | Build with C17 and the project's warnings |
+| `make test` | C unit tests and Python 3 CLI integration tests |
+| `make sanitize` | Unit and CLI tests with ASan and UBSan |
+| `make fuzz` | 10,000 libFuzzer runs with a compatible Clang |
+| `make bench` / `make bench-freq` | Stream and frequency benchmarks |
+
+Apple Clang can lack libFuzzer. With Homebrew LLVM 22 installed, use
+`make fuzz CC="$(brew --prefix llvm@22)/bin/clang"`. Do not install tools
+without authorization. Use a fresh build when changing compilers or flags.
+
+For implementation changes, add focused tests and run `make test`. Run
+sanitizers and fuzzing for changes to memory, parsers or numeric code.
+Check boundaries, reused storage, failure paths and deterministic behavior.
+For performance claims, report environment, workload and comparable
+measurements. State what was skipped and why. Never commit generated
+artifacts, local datasets, credentials or benchmark scratch files.
+
+Document changed contracts and record significant design changes in a new
+numbered decision record. Keep commits scoped to the requested work.

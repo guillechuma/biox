@@ -1,0 +1,510 @@
+#include "biox.h"
+
+#include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
+
+static void buffers(void)
+{
+    bx_buf buf = {0};
+    const uint8_t input[] = {'a', 0, 'b'};
+    bx_slice src = {input, sizeof input};
+    assert(bx_buf_append(&buf, (bx_slice){0}) == BX_OK);
+    for (int i = 0; i < 100; ++i)
+        assert(bx_buf_append(&buf, src) == BX_OK);
+    bx_slice view = bx_buf_view(&buf);
+    assert(view.len == 300);
+    for (size_t i = 0; i < view.len; i += src.len)
+        assert(!memcmp(view.data + i, src.data, src.len));
+    assert(bx_buf_append(&buf, (bx_slice){input, SIZE_MAX}) == BX_OVERFLOW);
+    assert(buf.len == view.len && buf.data == view.data);
+    bx_buf_clear(&buf);
+    assert(!buf.len && buf.cap >= 300);
+    bx_buf_free(&buf);
+    assert(!buf.data && !buf.cap);
+    bx_buf_free(&buf);
+}
+
+static void arenas(void)
+{
+    uint8_t memory[64];
+    bx_arena arena = bx_arena_init(memory + 1, 63);
+    void *p = bx_arena_alloc(&arena, 16, 16);
+    assert(p && (uintptr_t)p % 16 == 0);
+    size_t used = arena.used;
+    assert(!bx_arena_alloc(&arena, SIZE_MAX, 8));
+    assert(!bx_arena_alloc(&arena, 1, 3));
+    assert(arena.used == used);
+    assert(bx_arena_alloc(&arena, arena.cap - used, 1));
+    assert(!bx_arena_alloc(&arena, 1, 1));
+    bx_arena_reset(&arena);
+    assert(bx_arena_alloc(&arena, 16, 16) == p);
+}
+
+static void streams(void)
+{
+    FILE *f = tmpfile();
+    assert(f);
+    const uint8_t input[] = {'a', '\r', '\n', 0, '\n', 'b'};
+    assert(bx_write(f, (bx_slice){input, sizeof input}) == BX_OK);
+    uint8_t scratch[8];
+    for (size_t n = 1; n <= sizeof scratch; ++n) {
+        rewind(f);
+        bx_reader reader = bx_reader_init(f, scratch, n);
+        bx_stats stats;
+        assert(bx_inspect(&reader, &stats) == BX_OK);
+        assert(stats.bytes == sizeof input && stats.newlines == 2);
+        assert(bx_stats_lines(&stats) == 3);
+        bx_slice chunk;
+        assert(bx_reader_next(&reader, &chunk) == BX_EOF && !chunk.len);
+    }
+    bx_stats full = {.bytes = UINT64_MAX};
+    assert(bx_stats_update(&full, (bx_slice){input, 1}) == BX_OVERFLOW);
+    assert(full.bytes == UINT64_MAX);
+    rewind(f);
+    FILE *out = tmpfile();
+    assert(out && bx_head(f, out, 1) == BX_OK);
+    assert(getc(f) == 0 && ftell(out) == 3);
+    assert(!fclose(out));
+    assert(!fclose(f));
+}
+
+static void slices(void)
+{
+    bx_slice empty = {0};
+    assert(bx_slice_equal(empty, empty));
+    assert(bx_slice_find(empty, 0) == 0);
+    const uint8_t input[] = {'1', 0, '9'};
+    bx_slice s = {input, sizeof input};
+    assert(bx_slice_find(s, 0) == 1 && bx_slice_find(s, 'x') == 3);
+    assert(!bx_slice_equal(empty, s));
+
+    uint64_t value = 42;
+    assert(bx_parse_u64(empty, &value) == BX_INVALID);
+    assert(bx_parse_u64(s, &value) == BX_INVALID);
+    const uint8_t big[] = "18446744073709551616";
+    assert(bx_parse_u64((bx_slice){big, 20}, &value) == BX_OVERFLOW);
+    assert(value == 42);
+    const uint8_t max[] = "018446744073709551615";
+    assert(bx_parse_u64((bx_slice){max, 21}, &value) == BX_OK);
+    assert(value == UINT64_MAX);
+}
+
+static void lines(void)
+{
+    const uint8_t data[] = "\nA\r\n\0B\nlast\r";
+    const size_t raw[] = {1, 3, 3, 5};
+    const size_t content[] = {0, 1, 2, 5};
+    FILE *f = tmpfile();
+    assert(f);
+    uint8_t scratch[32];
+    assert(bx_write(f, (bx_slice){data, sizeof data - 1}) == BX_OK);
+    for (size_t n = 1; n <= sizeof scratch; ++n) {
+        for (size_t limit = 0; limit <= 5; ++limit) {
+            rewind(f);
+            bx_reader reader = bx_reader_init(f, scratch, n);
+            bx_lines it = bx_lines_init(&reader, limit);
+            size_t pos = 0;
+            bx_slice line;
+            bx_status end = BX_EOF;
+            for (size_t i = 0; i < sizeof raw / sizeof raw[0]; ++i) {
+                if (raw[i] > limit) {
+                    end = BX_LIMIT;
+                    break;
+                }
+                assert(bx_lines_next(&it, &line) == BX_OK);
+                assert(bx_slice_equal(line, (bx_slice){data + pos, raw[i]}));
+                assert(bx_slice_equal(bx_line_content(line),
+                                      (bx_slice){data + pos, content[i]}));
+                if (!i)
+                    assert(line.data == scratch);
+                pos += raw[i];
+            }
+            for (int i = 0; i < 2; ++i) {
+                assert(bx_lines_next(&it, &line) == end);
+                assert(!line.len && !line.data);
+            }
+            bx_lines_free(&it);
+        }
+    }
+    assert(!fclose(f));
+}
+
+static void vectors(void)
+{
+    bx_slices v = {0};
+    uint8_t bytes[100];
+    for (size_t i = 0; i < sizeof bytes; ++i) {
+        bytes[i] = (uint8_t)i;
+        assert(bx_slices_push(&v, (bx_slice){bytes + i, 1}) == BX_OK);
+    }
+    bx_slice *saved = v.data;
+    assert(bx_slices_reserve(&v, SIZE_MAX / sizeof *v.data + 1) == BX_OVERFLOW);
+    assert(bx_slices_push(&v, (bx_slice){NULL, 1}) == BX_INVALID);
+    assert(v.len == sizeof bytes && v.data == saved);
+    for (size_t i = 0; i < v.len; ++i)
+        assert(v.data[i].data == bytes + i && v.data[i].len == 1);
+    bx_slices_clear(&v);
+    assert(!v.len && v.data == saved && v.cap >= sizeof bytes);
+    bx_slices_free(&v);
+    assert(!v.data && !v.len && !v.cap);
+    bx_slices_free(&v);
+}
+
+static void fields(void)
+{
+    bx_slices v = {0};
+    const uint8_t row[] = "\tA\0B\t\tC\t\r\n";
+    bx_slice s = bx_line_content((bx_slice){row, sizeof row - 1});
+    assert(bx_split(s, '\t', 5, &v) == BX_OK);
+    assert(v.len == 5 && !v.data[0].len && !v.data[2].len && !v.data[4].len);
+    assert(v.data[1].data == row + 1 && v.data[1].len == 3);
+    assert(v.data[3].data == row + 6 && v.data[3].len == 1);
+    bx_slice *saved = v.data;
+    assert(bx_split(s, '\t', 4, &v) == BX_LIMIT);
+    assert(!v.len && v.data == saved);
+    assert(bx_split(s, 0, SIZE_MAX, &v) == BX_OK);
+    assert(v.data == saved && v.len == 2 && v.data[0].len == 2 && v.data[1].len == 5);
+    assert(bx_split((bx_slice){0}, ',', 1, &v) == BX_OK);
+    assert(v.len == 1 && !v.data[0].len);
+    assert(bx_split((bx_slice){0}, ',', 0, &v) == BX_LIMIT && !v.len);
+    assert(bx_split((bx_slice){NULL, 1}, ',', 1, &v) == BX_INVALID && !v.len);
+    bx_slices_free(&v);
+}
+
+static void maps(void)
+{
+    bx_map map = {0};
+    uint64_t value = 42;
+    bx_slice empty = {0}, bad = {NULL, 1};
+    assert(bx_map_get(&map, empty, &value) == BX_NOT_FOUND && value == 42);
+    assert(bx_map_put(&map, bad, 1) == BX_INVALID);
+    assert(bx_map_get(&map, bad, &value) == BX_INVALID && value == 42);
+    assert(bx_map_add(&map, empty, 0) == BX_OK);
+    assert(bx_map_get(&map, empty, &value) == BX_OK && !value);
+
+    uint8_t input[] = {'a', 0, 'b'};
+    bx_slice key = {input, sizeof input};
+    assert(bx_map_add(&map, key, 1) == BX_OK);
+    input[2] = 'c';
+    assert(bx_map_get(&map, key, &value) == BX_NOT_FOUND);
+    assert(bx_map_put(&map, key, 3) == BX_OK);
+    input[2] = 'b';
+    assert(bx_map_get(&map, key, &value) == BX_OK && value == 1);
+    assert(bx_map_put(&map, key, UINT64_MAX - 1) == BX_OK);
+    assert(bx_map_add(&map, key, 1) == BX_OK);
+    assert(bx_map_add(&map, key, 1) == BX_OVERFLOW);
+    assert(bx_map_reserve(&map, SIZE_MAX) == BX_OVERFLOW);
+    assert(bx_map_get(&map, key, &value) == BX_OK && value == UINT64_MAX);
+    assert(map.len == 3 && map.keys.len == 6);
+
+    bx_map_clear(&map);
+    assert(!map.len && !map.keys.len && map.cap && map.keys.cap);
+    assert(bx_map_get(&map, key, &value) == BX_NOT_FOUND);
+    assert(bx_map_reserve(&map, 100) == BX_OK);
+    size_t reserved = map.cap;
+    enum { N = 4096 };
+    for (size_t i = 0; i < N; ++i) {
+        uint8_t data[] = {(uint8_t)(i >> 8), (uint8_t)i};
+        assert(bx_map_add(&map, (bx_slice){data, 2}, i) == BX_OK);
+        if (i < 100)
+            assert(map.cap == reserved);
+    }
+    assert(map.len == N);
+    uint8_t seen[N] = {0};
+    size_t cursor = 0, count = 0;
+    bx_status status;
+    while ((status = bx_map_next(&map, &cursor, &key, &value)) == BX_OK) {
+        assert(key.len == 2 && value < N && !seen[value]);
+        assert(key.data[0] == value >> 8 && key.data[1] == (uint8_t)value);
+        seen[value] = 1;
+        uint64_t stored;
+        assert(bx_map_get(&map, key, &stored) == BX_OK && stored == value);
+        ++count;
+    }
+    assert(status == BX_EOF && count == N);
+    assert(bx_map_next(&map, &cursor, &key, &value) == BX_EOF);
+    bx_map_free(&map);
+    assert(!map.slots && !map.len && !map.keys.data);
+    bx_map_free(&map);
+}
+
+static void frequencies(void)
+{
+    FILE *f = tmpfile();
+    assert(f && fputs("head\nx,b\nx,a\nx,b\nx,\n", f) >= 0);
+    uint8_t scratch[2];
+    bx_freq result = {0};
+    bx_freq_options options = {.column = 1, .delimiter = ',', .header = 1};
+    uint64_t line;
+    rewind(f);
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines rows = bx_lines_init(&reader, 64);
+    assert(bx_freq_read(&rows, options, &result, &line) == BX_OK && !line);
+    bx_lines_free(&rows);
+    assert(result.total == 4 && result.counts.len == 3);
+    assert(result.entries[0].count == 2 && result.entries[0].value.data[0] == 'b');
+    assert(result.entries[1].value.len == 0 && result.entries[2].value.data[0] == 'a');
+
+    rewind(f);
+    rows = bx_lines_init(&reader, 64);
+    options.column = 2;
+    assert(bx_freq_read(&rows, options, &result, &line) == BX_NOT_FOUND && line == 2);
+    assert(result.total == 4);
+    bx_lines_free(&rows);
+    rewind(f);
+    rows = bx_lines_init(&reader, 4);
+    assert(bx_freq_read(&rows, options, &result, &line) == BX_LIMIT && line == 1);
+    bx_lines_free(&rows);
+    bx_freq_free(&result);
+    assert(!fclose(f));
+}
+
+static bx_slice literal(const char *s)
+{
+    return (bx_slice){(const uint8_t *)s, strlen(s)};
+}
+
+static void decimals(void)
+{
+    int64_t i = 1;
+    assert(bx_parse_i64(literal("-9223372036854775808"), &i) == BX_OK && i == INT64_MIN);
+    assert(bx_parse_i64(literal("+9223372036854775807"), &i) == BX_OK && i == INT64_MAX);
+    assert(bx_parse_i64(literal("-9223372036854775809"), &i) == BX_OVERFLOW);
+    assert(bx_parse_i64(literal("9223372036854775808"), &i) == BX_OVERFLOW);
+    assert(bx_parse_i64(literal("-"), &i) == BX_INVALID && i == INT64_MAX);
+    double x = 1;
+    assert(bx_parse_f64(literal("1e400"), &x) == BX_RANGE);
+    assert(bx_parse_f64(literal("1e-400"), &x) == BX_RANGE);
+    assert(bx_parse_f64(literal("1,2"), &x) == BX_INVALID && x == 1);
+    assert(bx_parse_f64(literal("-0e-500"), &x) == BX_OK && signbit(x));
+    assert(bx_parse_f64(literal("5e-324"), &x) == BX_OK && x == DBL_TRUE_MIN);
+    assert(bx_parse_f64(literal("+.125e2"), &x) == BX_OK && x == 12.5);
+}
+
+static void moments(void)
+{
+    bx_moments a = {0}, b = {0};
+    bx_summary s;
+    assert(bx_moments_add(&a, NAN) == BX_INVALID);
+    assert(bx_moments_add(&a, INFINITY) == BX_INVALID && a.count == 0);
+    assert(bx_moments_add(&a, 1e16) == BX_OK);
+    assert(bx_moments_add(&a, 1) == BX_OK);
+    assert(bx_moments_add(&b, -1e16) == BX_OK);
+    assert(bx_moments_merge(&b, &a) == BX_OK);
+    assert(bx_moments_summary(&b, 0, &s) == BX_OK && s.sum == 1 && s.count == 3);
+
+    for (int split = 0; split <= 5; ++split) {
+        a = (bx_moments){.missing = 1};
+        b = (bx_moments){.missing = 2};
+        for (int j = 0; j < 5; ++j)
+            assert(bx_moments_add(j < split ? &a : &b, 1e16 + 2 * j) == BX_OK);
+        assert(bx_moments_merge(&a, &b) == BX_OK);
+        assert(bx_moments_summary(&a, 0, &s) == BX_OK);
+        assert(s.count == 5 && s.missing == 3 && s.mean == 1e16 + 4);
+        assert(s.min == 1e16 && s.max == 1e16 + 8 && fabs(s.variance - 8) < 1e-12);
+        assert(bx_moments_summary(&a, 1, &s) == BX_OK && fabs(s.variance - 10) < 1e-12);
+    }
+
+    a = (bx_moments){.count = UINT64_MAX};
+    assert(bx_moments_add(&a, 1) == BX_OVERFLOW && a.count == UINT64_MAX);
+    a = (bx_moments){0};
+    assert(bx_moments_add(&a, DBL_MAX) == BX_OK);
+    assert(bx_moments_add(&a, DBL_MAX) == BX_OVERFLOW && a.count == 1);
+    assert(bx_moments_summary(&a, 0, &s) == BX_OK && s.sum == DBL_MAX);
+    a = (bx_moments){0};
+    assert(bx_moments_add(&a, 1e154) == BX_OK && bx_moments_add(&a, -1e154) == BX_OK);
+    assert(bx_moments_summary(&a, 0, &s) == BX_OK && s.variance == 1e308);
+    assert(bx_moments_summary(&a, 1, &s) == BX_RANGE && s.variance == 1e308);
+}
+
+static void tables(void)
+{
+    FILE *f = tmpfile(), *out = tmpfile();
+    assert(f && out);
+    assert(bx_write(f, literal("id|kind|x\r\nA||1\nB|b|2\nC|c")) == BX_OK);
+    rewind(f);
+    uint8_t scratch[2];
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 64);
+    bx_table table = bx_table_init(&lines, '|', 1);
+    size_t index = 77;
+    assert(bx_table_column(&table, literal("id"), &index) == BX_NO_HEADER);
+    assert(bx_table_next(&table) == BX_OK && table.width == 3 && table.line == 1);
+    assert(bx_table_column(&table, literal("ID"), &index) == BX_NOT_FOUND && index == 77);
+    const size_t order[] = {2, 0};
+    const size_t invalid[] = {0, 3};
+    assert(bx_table_write(&table, invalid, 2, out) == BX_NOT_FOUND && !ftell(out));
+    assert(bx_table_write(&table, order, 2, out) == BX_OK);
+    assert(bx_table_next(&table) == BX_OK && !table.row.data[1].len);
+    assert(bx_table_write(&table, order, 2, out) == BX_OK);
+    assert(bx_table_next(&table) == BX_OK);
+    assert(bx_table_column(&table, literal("kind"), &index) == BX_OK && index == 1);
+    assert(bx_table_next(&table) == BX_WIDTH && table.line == 4 && table.row.len == 2);
+    assert(bx_table_next(&table) == BX_WIDTH);
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    rewind(out);
+    uint8_t data[64];
+    size_t n = fread(data, 1, sizeof data, out);
+    assert(bx_slice_equal((bx_slice){data, n}, literal("x|id\r\n1|A\n")));
+    assert(!fclose(f) && !fclose(out));
+}
+
+static bx_status infer_table(const char *text, bx_schema *schema)
+{
+    FILE *f = tmpfile();
+    assert(f && bx_write(f, literal(text)) == BX_OK);
+    rewind(f);
+    uint8_t scratch[2];
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 1024);
+    bx_table table = bx_table_init(&lines, '|', 1);
+    bx_status status = bx_schema_read(&table, literal("NA"), schema);
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    assert(!fclose(f));
+    return status;
+}
+
+static void schemas(void)
+{
+    const struct { const char *input; bx_type expected; } cases[] = {
+        {"", BX_TYPE_UNKNOWN}, {"False", BX_TYPE_BOOL}, {"True ", BX_TYPE_TEXT},
+        {"0", BX_TYPE_I64}, {"01", BX_TYPE_TEXT}, {"+3", BX_TYPE_I64},
+        {"9223372036854775807", BX_TYPE_I64}, {"9223372036854775808", BX_TYPE_U64},
+        {"-9223372036854775808", BX_TYPE_I64}, {"-9223372036854775809", BX_TYPE_TEXT},
+        {"18446744073709551615", BX_TYPE_U64}, {"18446744073709551616", BX_TYPE_TEXT},
+        {"1e400", BX_TYPE_TEXT}, {"1e-400", BX_TYPE_TEXT}, {"5e-324", BX_TYPE_F64},
+        {"NaN", BX_TYPE_TEXT}, {"NA", BX_TYPE_TEXT}, {"+.5E-1", BX_TYPE_F64}
+    };
+    bx_type type = BX_TYPE_UNKNOWN;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        assert(bx_type_infer(literal(cases[i].input), &type) == BX_OK);
+        assert(type == cases[i].expected);
+    }
+    assert(bx_type_infer((bx_slice){NULL, 1}, &type) == BX_INVALID && type == BX_TYPE_F64);
+    bx_schema schema = {0};
+    assert(infer_table("id|qty\n01|2\n02|NA\n03|3.5", &schema) == BX_OK);
+    assert(schema.width == 2 && schema.rows == 3);
+    assert(schema.columns[0].type == BX_TYPE_TEXT && schema.columns[1].type == BX_TYPE_F64);
+    assert(schema.columns[1].missing == 1);
+    assert(infer_table("a|b\n1|2\n3\n", &schema) == BX_WIDTH);
+    assert(schema.rows == 3 && bx_slice_equal(schema.columns[1].name, literal("qty")));
+    assert(infer_table("only\n", &schema) == BX_OK);
+    assert(schema.width == 1 && !schema.rows && schema.columns[0].type == BX_TYPE_UNKNOWN);
+    bx_schema_free(&schema);
+    bx_schema_free(&schema);
+}
+
+static void comparisons(void)
+{
+    bx_value values[] = {
+        {.type = BX_TYPE_F64, .as.f64 = -0x1p64},
+        {.type = BX_TYPE_I64, .as.i64 = INT64_MIN},
+        {.type = BX_TYPE_F64, .as.f64 = -1.5},
+        {.type = BX_TYPE_I64, .as.i64 = -1},
+        {.type = BX_TYPE_F64, .as.f64 = -0.5},
+        {.type = BX_TYPE_U64, .as.u64 = 0},
+        {.type = BX_TYPE_F64, .as.f64 = DBL_TRUE_MIN},
+        {.type = BX_TYPE_F64, .as.f64 = 0x1p53},
+        {.type = BX_TYPE_I64, .as.i64 = INT64_C(9007199254740993)},
+        {.type = BX_TYPE_I64, .as.i64 = INT64_MAX},
+        {.type = BX_TYPE_F64, .as.f64 = 0x1p63},
+        {.type = BX_TYPE_U64, .as.u64 = UINT64_MAX},
+        {.type = BX_TYPE_F64, .as.f64 = 0x1p64}
+    };
+    int cmp;
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) {
+        for (size_t j = 0; j < sizeof values / sizeof values[0]; ++j) {
+            assert(bx_compare(values[i], values[j], &cmp) == BX_OK);
+            assert(cmp == (i > j) - (i < j));
+        }
+    }
+    bx_value v;
+    assert(bx_value_parse(literal("-0.0"), BX_TYPE_F64, &v) == BX_OK);
+    assert(bx_compare(v, values[5], &cmp) == BX_OK && cmp == 0);
+    assert(bx_value_parse(literal("no"), BX_TYPE_BOOL, &v) == BX_INVALID && v.type == BX_TYPE_F64);
+    assert(bx_value_parse(literal("TRUE"), BX_TYPE_BOOL, &v) == BX_OK && v.as.boolean);
+    assert(bx_compare(v, values[5], &cmp) == BX_INVALID);
+    assert(bx_compare((bx_value){0}, v, &cmp) == BX_INVALID);
+    v = (bx_value){.type = BX_TYPE_F64, .as.f64 = NAN};
+    assert(bx_compare(v, values[1], &cmp) == BX_INVALID);
+
+    bx_predicate p;
+    assert(bx_predicate_parse(literal(" 2 >= 9007199254740993 "), &p) == BX_OK);
+    assert(p.column == 1 && p.op == BX_GE && p.rhs.type == BX_TYPE_I64);
+    int match;
+    assert(bx_predicate_test(&p, values[7], &match) == BX_OK && !match);
+    assert(bx_predicate_test(&p, values[8], &match) == BX_OK && match);
+    assert(bx_predicate_parse(literal("name == 'A B'"), &p) == BX_OK);
+    assert(bx_slice_equal(p.name, literal("name")) && bx_slice_equal(p.rhs.as.text, literal("A B")));
+    assert(bx_predicate_test(&p, values[1], &match) == BX_INVALID);
+    assert(bx_predicate_parse(literal("1 == null"), &p) == BX_OK);
+    assert(bx_predicate_test(&p, (bx_value){0}, &match) == BX_OK && match);
+}
+
+static bx_status grouped_input(const char *text, bx_groups *result)
+{
+    FILE *f = tmpfile();
+    assert(f && bx_write(f, literal(text)) == BX_OK);
+    rewind(f);
+    uint8_t scratch[2];
+    bx_reader reader = bx_reader_init(f, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 128);
+    bx_table table = bx_table_init(&lines, '|', 1);
+    bx_column_ref group = {.name = literal("kind")};
+    bx_column_ref value = {.index = 1};
+    bx_status status = bx_groups_read(&table, group, value, literal("NA"), result);
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    assert(!fclose(f));
+    return status;
+}
+
+static void grouped_stats(void)
+{
+    bx_groups groups = {0};
+    assert(grouped_input("kind|v\nz|NA\na|4\nz|2\n|3\na|8", &groups) == BX_OK);
+    assert(groups.rows == 5 && groups.index.len == 3);
+    assert(bx_slice_equal(groups.entries[0].key, literal("z")));
+    assert(groups.entries[0].moments.missing == 1 && groups.entries[0].moments.count == 1);
+    assert(!groups.entries[2].key.len);
+    uint64_t index;
+    assert(bx_map_get(&groups.index, literal("a"), &index) == BX_OK && index == 1);
+    bx_summary s;
+    assert(bx_moments_summary(&groups.entries[index].moments, 1, &s) == BX_OK);
+    assert(s.mean == 6 && s.variance == 8);
+    bx_moments all = {0};
+    for (size_t i = 0; i < groups.index.len; ++i)
+        assert(bx_moments_merge(&all, &groups.entries[i].moments) == BX_OK);
+    assert(bx_moments_summary(&all, 0, &s) == BX_OK && s.sum == 17 && s.missing == 1);
+    assert(grouped_input("kind|v\nb|2\nb|bad", &groups) == BX_INVALID);
+    assert(grouped_input("kind|v\nb", &groups) == BX_WIDTH);
+    assert(grouped_input("unknown|v\nb|1", &groups) == BX_NOT_FOUND);
+    assert(groups.rows == 5 && bx_slice_equal(groups.entries[1].key, literal("a")));
+    assert(grouped_input("kind|v\n", &groups) == BX_OK && !groups.index.len && !groups.rows);
+    bx_groups_free(&groups);
+    bx_groups_free(&groups);
+}
+
+int main(void)
+{
+    grouped_stats();
+    comparisons();
+    schemas();
+    tables();
+    decimals();
+    moments();
+    frequencies();
+    maps();
+    vectors();
+    fields();
+    slices();
+    lines();
+    buffers();
+    arenas();
+    streams();
+    puts("unit tests passed");
+}

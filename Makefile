@@ -1,0 +1,58 @@
+CC ?= cc
+CFLAGS ?= -O2 -g
+WARN = -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Wshadow
+COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN)
+LIB = build/libbiox.a
+LDLIBS += -lm
+SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c
+OBJ = $(SRC:src/%.c=build/%.o)
+
+.PHONY: all clean test sanitize bench bench-freq fuzz
+all: bx $(LIB)
+
+build:
+	mkdir -p $@
+
+build/%.o: src/%.c include/biox.h | build
+	$(COMPILE) -c $< -o $@
+
+$(LIB): $(OBJ)
+	$(AR) rcs $@ $^
+
+build/freq.o build/numeric.o build/lines.o: src/selection.h
+build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
+
+build/cli.o build/cli_report.o: src/cli_report.h
+build/cli.o build/cli_table.o: src/cli_table.h
+
+bx: build/cli.o build/cli_table.o build/cli_report.o $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/unit: tests/unit.c $(LIB)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+test: bx build/unit
+	./build/unit
+	python3 tests/cli.py ./bx
+
+sanitize: | build
+	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
+	./build/unit-san
+	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
+	python3 tests/cli.py ./build/bx-san
+
+build/lines-bench: bench/lines.c $(LIB)
+	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+bench: bx build/lines-bench
+	python3 bench/run.py
+
+bench-freq: bx
+	python3 bench/freq.py
+
+fuzz: | build
+	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz.c $(SRC) $(LDLIBS) -o build/fuzz
+	./build/fuzz -runs=10000
+
+clean:
+	rm -rf build bx

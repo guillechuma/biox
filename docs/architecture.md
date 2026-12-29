@@ -1,0 +1,129 @@
+# Architecture
+
+The C17 library is the product. The CLI depends on the public header; the
+library never depends on CLI option parsing, formatting, or process state.
+
+| Layer | Sources | Responsibility |
+| --- | --- | --- |
+| Storage | `base.c`, `map.c` | Buffers, vectors, arenas and owned keys |
+| Views | `slice.c` | Byte comparisons, field selection, splitting, decimal parsing |
+| Streams | `io.c`, `lines.c` | Read chunks, assemble raw lines, expose content |
+| Typed filtering | `value.c`, `filter.c` | Tagged scalars, numeric and byte ordering, predicates and row filtering |
+| Inference | `schema.c` | Single-field classification and whole-table inference |
+| Numbers | `numeric.c`, `moments.c`, `groups.c` | Signed and decimal parsing, numeric streams, mergeable and grouped summaries |
+| Tables | `table.c` | Row iteration, structural checks, name lookup and projection |
+| Operations | `text.c`, `freq.c` | Inspect, head, aggregate and rank frequencies |
+| Presentation | `cli.c`, `cli_report.c`, `cli_table.c` | Flags, files, diagnostics, JSON and human output |
+
+## Frequency counting as an example
+
+1. The caller supplies the stream, scratch space, reader and line iterator.
+   It can cap the raw line length. The CLI uses `SIZE_MAX` (no policy cap).
+2. The operation strips the terminator and optionally selects a field.
+   `bx_field` scans only through that field and allocates nothing. Line
+   assembly still reads the entire physical row.
+3. `bx_map_add` copies a key on first insertion. The next read may overwrite
+   all input storage without changing any counts.
+4. Only after EOF does the operation borrow keys from the finished map and
+   sort descriptors. Map iteration order must not affect output. Treat the
+   result as immutable until `bx_freq_free`.
+5. On success a new result replaces the previous one. On failure temporary
+   storage is released, the old result survives, and input is not rewound.
+   The CLI never prints partial counts for malformed input.
+
+For D distinct keys occupying K bytes and maximum raw line length L, storage
+scales with D + K + L, plus reader scratch and sorting workspace. Input is
+read once, not stored in full. High cardinality can still exhaust memory.
+Sorting uses C's qsort; comparisons of tied counts can scan common prefixes.
+The map's expected probe cost assumes well-distributed hashes.
+
+## Table data flow
+
+`bx_table` borrows a line iterator and reuses a vector of borrowed fields.
+The first row fixes width. An optional header index owns copies of names,
+so an index lookup remains valid after the input buffer changes. Projection
+uses zero-based indices resolved once; validation uses the same iteration
+without writing. Memory depends on the longest row, maximum field count,
+header key storage and projection length, not on the number of records.
+
+Named ungrouped stats/freq consume just the header through this iterator, release its
+index, then continue with the same line iterator (including its read-ahead)
+using single-field extraction. Diagnostics count the consumed header.
+Position-only aggregates need not split wide rows or build a name index.
+
+## Typed filtering
+
+Parse one literal up front and resolve its column once. The literal determines
+how to parse the selected field, so filters work on non-seekable input without
+sampling or buffering a table. The table iterator validates each row's width.
+Only passing rows and the header are written, using borrowed raw lines.
+
+`bx_compare` orders numeric types together. For integer versus binary64,
+check the float's range before any integer cast, compare against its truncated
+integer part, then handle the fractional part on ties. Mixed signed and
+unsigned comparisons handle negative signs before converting to unsigned.
+Missing handling belongs to predicates, not the scalar ordering function.
+
+## Schema inference
+
+Each column starts with all candidate types. Each present field intersects
+that set with its compatible types. Intersection is associative, commutative
+and idempotent, so row order cannot affect the result. No observations means
+unknown; an empty set means text. Prefer signed integers to unsigned, then
+floating point. A small positive integer leaves all three numeric options
+open. A negative integer rules out unsigned; an integer above 2^53 in
+magnitude rules out floating point. No integer is first rounded to double
+to decide its type.
+
+Once a column is text, the reader still counts missing values and validates
+row widths. Memory beyond the table iterator scales with column count and
+header bytes, plus temporary decimal parsing storage. The C numeric locale
+is created lazily and reused across the scan. A failed scan leaves any
+previous result intact.
+
+## Numeric streams and merging
+
+`freq` and ungrouped `stats` share one internal row selector. Decimal conversion uses
+a C numeric locale per stream without changing the application's locale.
+`decimal.h` declares the internal locale-aware parser in `numeric.c`.
+Numeric, schema, filter and grouped scans manage their own locales. Short tokens
+use a stack buffer; longer ones allocate a temporary NUL-terminated copy.
+
+`bx_moments` needs constant space independent of the number of observations.
+The stream reader also buffers the longest row. Each addition merges a
+singleton. Chan's pairwise variance update combines the two within-group
+sums of squared deviations with a between-group term. Means are tracked
+relative to each group's first observation. Scaling avoids forming a raw
+squared deviation when only the normalized variance fits. A separate
+Neumaier compensated sum is used for reported sum and mean.
+
+Accumulate disjoint partitions independently, then merge in a fixed order
+for repeatability. Floating-point addition is not associative: different
+merge trees can differ in low bits. This is not arbitrary precision. An
+overflowing intermediate sum or mean difference rejects the update even
+if later cancellation could have helped. Undefined statistics use zero
+placeholders in C, interpreted using count and sample mode. A nonzero
+variance that rounds to zero or exceeds binary64 range returns BX_RANGE.
+Do not enable fast-math or floating-point reassociation.
+
+## Grouped aggregation
+
+`bx_groups_read` in `groups.c` resolves two column references once and
+iterates a validated table. An owned-key map assigns each new key the next
+array index. This gives first-seen ordering without sorting and avoids
+storing pointers into a growable array. The map and array may both move
+during the scan. Only after EOF do we attach key views to the entries.
+
+Each group has independent mergeable moments. The same field parser and
+missing-value rules serve both numeric paths. Persistent memory scales with
+distinct key count and bytes, not total rows. The CLI checks that all
+summaries are representable before printing, then recomputes them during
+output rather than retaining a second array. The library replaces an
+existing result only after the entire scan succeeds.
+
+## Adding operations
+
+First specify units, ownership, failure semantics and ordering in the header
+and glossary. Implement the operation without printing. Test the public API,
+then expose it through the CLI and update command discovery. Prefer concrete
+containers until separate use cases show a need for more abstraction.

@@ -1,0 +1,113 @@
+# biox glossary
+
+These definitions are part of the API contract. When adding an abstraction,
+document what it represents, who owns it, how long it lives, its units and
+limits, and an example where a nearby term would mean something different.
+
+## Memory
+
+- **Byte** — one 8-bit unit. Lengths and offsets count bytes, not Unicode
+  characters. Offsets start at zero. A range includes its start and excludes
+  its end.
+- **Slice** (`bx_slice`) — a borrowed view of contiguous bytes. It never owns
+  storage. Empty slices compare equal regardless of pointer. NUL is data.
+- **Slice vector** (`bx_slices`) — owns an array of slice descriptors, not
+  their bytes. Length and capacity count descriptors. Growth can move the
+  array. Copying a descriptor does not extend the lifetime of its bytes.
+- **Buffer** (`bx_buf`) — owns resizable heap storage. Length counts valid
+  bytes; capacity counts allocated bytes. Growth may relocate storage.
+  Clear retains capacity; free releases it. Appending a view of the same
+  buffer is not supported.
+- **Map** (`bx_map`) — owns distinct byte keys and associates each with a
+  single unsigned 64-bit value. Key equality compares length and bytes, with
+  no case folding or text normalization. Empty keys and embedded NULs are
+  valid. Length counts entries, not the sum of their values.
+- **Cursor** — a position for enumerating map entries, initialized to zero.
+  It is not a stable entry identifier. Mutating the map invalidates cursors
+  and keys borrowed through iteration.
+- **Arena** (`bx_arena`) — hands out aligned regions of caller-owned storage.
+  Reset invalidates all regions together. Alignment alone does not change
+  C's effective-type rules: use allocated storage for arbitrary typed objects.
+- **Borrow** — use without taking ownership. The owner must outlive the view.
+  To retain a line after advancing, copy it into a separate owned buffer.
+
+## Streams and text
+
+- **Stream** — ordered bytes, not necessarily seekable. The caller closes it.
+- **Chunk** — one read from a reader, borrowed until its next read. Boundaries
+  have no meaning in the input format. Block reads may wait for a full chunk
+  or EOF on a pipe; use `bx_head` for early termination on live input.
+- **Newline** — one LF byte. CRLF contributes one newline.
+- **Raw line** — bytes through the next LF inclusive, or a nonempty final
+  fragment. Concatenating raw lines reproduces the exact input. Empty input
+  has zero lines; a single LF has one line.
+- **Line content** — a borrowed view excluding one final CRLF or LF. A lone
+  CR stays. An empty content view is not EOF.
+- **Line limit** — maximum raw bytes per line, including the terminator.
+  Zero rejects every line. This bounds accepted length, not heap capacity:
+  spill storage grows geometrically and is reused. A line ending at EOF
+  without LF also uses spill storage.
+- **Field** — for `bx_split`, the bytes between single-byte delimiters or
+  input boundaries. Each delimiter adds one field. Empty input yields one
+  empty field; `a,,` yields three fields, two empty. A missing field is one
+  whose position does not exist. The field limit rejects a whole split,
+  never truncates it, and does not limit previously reserved capacity.
+- **Column** — a field position, zero-based in `bx_field` and one-based in
+  CLI arguments. A name resolves to one such position.
+- **Row** — in a plain delimited table, the fields of one physical line,
+  excluding its line terminator. Row fields borrow bytes until the next read.
+- **Header** — an optional first row naming columns. Indexed headers have
+  nonempty, byte-distinct names. Numeric selection in ungrouped stats/freq can instead
+  skip the first line without interpreting it.
+- **Structural schema** — the expected number of fields and optional mapping
+  of names to positions. It does not impose data types or value constraints.
+- **Inferred schema** — the ordered columns of a structurally valid table,
+  with a suggested type and missing count for each. Inference describes
+  observed bytes; it does not enforce a type or rewrite data.
+- **Unknown** — no present values in the column. This differs from **text**,
+  which means at least one present value and no common supported scalar type.
+- **Scalar** (`bx_value`) — a type tag and one value. Text borrows bytes.
+  A zero-initialized scalar represents a missing observation, distinct from
+  a column whose type has not yet been inferred.
+- **Predicate** — a reusable comparison against a typed literal. It borrows
+  its column name and any text literal from the expression. A filter keeps
+  matching rows, in input order, without changing their fields.
+- **Projection** — emit selected fields of a row in a specified order, without
+  changing field contents or sorting rows.
+- **Frequency** — number of data lines having exactly the same selected
+  bytes. Total includes repeated and empty values, excluding the header.
+  Distinct counts the number of unique byte strings. Percentages use total
+  as the denominator; an empty input produces no percentage rows.
+- **Record** — a logical unit defined by a format, not by the reader. A quoted
+  CSV field can span physical lines. A field can be empty without being
+  missing. Format-specific code decides how to interpret it.
+- **Position** — byte offsets are zero-based; human-facing line numbers are
+  one-based. A stream's current file position may be ahead of the logical
+  position because the reader buffers data.
+
+## Numeric summaries
+
+- **Group** — all rows sharing an exact byte key. Keys are labels, not
+  inferred numbers or missing markers. First appearance determines output
+  order. The group exists even if every measurement is missing.
+- **Observation** — a selected, finite numeric value. Count excludes missing
+  values. A present empty field or an exact missing token increments missing;
+  a malformed decimal or absent column is an error.
+- **Population variance** — sum of squared deviations from the mean divided
+  by n valid observations. One observation gives zero.
+- **Sample variance** — the same numerator divided by n-1, defined for n ≥ 2.
+  Standard deviation is the square root of the corresponding variance.
+- **Accumulator** — a fixed-size summary of observations so far. Merging
+  combines disjoint groups, including missing counts, without replaying rows.
+
+## Outcomes
+
+`BX_RANGE` means a nonzero number could not be represented as a finite,
+nonzero double.
+
+`BX_OK` means a result was produced; `BX_EOF` means normal exhaustion.
+`BX_NOT_FOUND` means an absent key or field, not a stored zero or an empty key.
+`BX_INVALID` rejects malformed arguments, `BX_OVERFLOW` signals an
+unrepresentable size or value, and `BX_LIMIT` signals a configured policy
+limit. Neither is an allocation failure (`BX_NOMEM`). `BX_IO` means a stream
+operation failed. Library statuses are not CLI exit codes.
