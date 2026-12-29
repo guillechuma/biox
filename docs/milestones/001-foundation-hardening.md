@@ -25,12 +25,14 @@ exception. Do not change raw line parsing, quoting or duplicate-name rules.
 
 ## H02 — Numeric contracts (F02, F05)
 
-- **H02a:** Reproduce directed-rounding saturation in a standalone consumer.
-  Evaluate nearest-rounding preconditions, failure statuses and checking
-  costs for public scalar, grouped and ungrouped paths. Agree on the contract
-  before changing behavior. Test supported subnormals, overflow, unchanged
-  results on failure and preservation of caller state. Check both Tier 1
-  libc families or explicitly record gaps.
+- **H02a:** Implement the approved [ADR 012](../decisions/012-floating-point-environment.md)
+  following the [rounding study](../research/001-floating-point-environment.md).
+  Add a standalone public consumer to the test suite covering all four modes,
+  valid subnormals, overflow, preserved results and caller rounding, no I/O
+  on environment rejection, and unaffected nonnumeric operations. Verify
+  scalar, grouped, ungrouped, inference, schema, predicate and filter paths.
+  Check both Tier 1 libc families and compare actual scan costs to the base
+  before integration. Keep H02b and summation changes separate.
 - **H02b:** Separately qualify low-bit accuracy claims. Compare well-conditioned
   partitions and the audit cancellation case against exact sums of the input
   doubles. Report absolute error near zero. Do not freeze an erroneous result
