@@ -7,6 +7,9 @@ import subprocess
 import sys
 from fractions import Fraction
 
+if not __debug__:
+    sys.exit("accuracy.py: assertions are disabled; unset PYTHONOPTIMIZE and run without -O")
+
 
 def check(condition, message):
     if not condition:

@@ -8,10 +8,14 @@ else
 FPFLAGS = -frounding-math
 endif
 COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN) $(FPFLAGS)
+SAN = -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 LIB = build/libbiox.a
 LDLIBS += -lm
 SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c
 OBJ = $(SRC:src/%.c=build/%.o)
+# Library objects whose allocations tests/alloc.c can fail.
+ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o)
+RENAME = $(foreach f,malloc calloc realloc free newlocale freelocale,-D$(f)=test_$(f))
 
 .PHONY: all clean test sanitize bench bench-freq fuzz
 all: bx $(LIB)
@@ -41,29 +45,47 @@ build/unit: tests/unit.c $(LIB)
 build/fenv: tests/fenv.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+build/alloc-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
+	$(COMPILE) $(RENAME) -c $< -o $@
+
+build/alloc-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
+	$(COMPILE) $(SAN) $(RENAME) -c $< -o $@
+
+build/alloc: tests/alloc.c $(ALLOC_OBJ)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/alloc-san: tests/alloc.c $(ALLOC_OBJ:build/alloc-%=build/alloc-san-%)
+	$(COMPILE) $(SAN) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/consumer: tests/consumer.c $(LIB)
+	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 build/accuracy: tests/accuracy.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
 	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: bx build/unit build/fenv build/accuracy build/cli-fenv
+test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer
 	./build/unit
+	./build/alloc
 	./build/fenv
 	python3 tests/accuracy.py ./build/accuracy
-	python3 tests/cli.py ./bx ./build/cli-fenv
+	python3 tests/cli.py ./bx ./build/cli-fenv ./build/consumer
 	python3 tests/cli_usage.py ./bx
 
-sanitize: | build
-	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
+sanitize: build/alloc-san | build
+	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
 	./build/unit-san
-	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
+	./build/alloc-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
 	./build/fenv-san
-	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) -o build/accuracy-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) -o build/accuracy-san
 	python3 tests/accuracy.py ./build/accuracy-san
-	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
-	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
-	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san
+	$(COMPILE) $(SAN) src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
+	$(COMPILE) $(SAN) -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
+	$(COMPILE) $(SAN) tests/consumer.c $(SRC) $(LDLIBS) -o build/consumer-san
+	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san ./build/consumer-san
 	python3 tests/cli_usage.py ./build/bx-san
 
 build/lines-bench: bench/lines.c $(LIB)
@@ -80,7 +102,16 @@ fuzz: | build
 	# fuzz_projection selects [0] with tab and [1, 1] with CR, respectively.
 	printf 'd\r\tx\n' > build/field-cr
 	printf 'a\r\rb\n' > build/delimiter-cr
-	./build/fuzz -runs=10000 -seed_inputs=build/field-cr,build/delimiter-cr
+	# The middle byte selects the delimiter: tab in the seeds below, except
+	# that the decimals must fill the whole input to be converted.
+	printf '0.%0125d' 5 > build/decimal-127
+	printf '0.%0126d' 5 > build/decimal-128
+	printf '%01000d\t%0999d\n' 1 2 > build/long-row
+	printf 'a\tb\n1\t2345\n' > build/header-rows
+	printf 'a\tb\n12\t34\n5\n' > build/header-width
+	printf 'a\ta\n1\t2345\n' > build/header-duplicate
+	printf 'a\t\n1\t23\n' > build/header-empty
+	./build/fuzz -runs=10000 -seed_inputs=build/field-cr,build/delimiter-cr,build/decimal-127,build/decimal-128,build/long-row,build/header-rows,build/header-width,build/header-duplicate,build/header-empty
 
 clean:
 	rm -rf build bx

@@ -14,6 +14,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+if not __debug__:
+    sys.exit("cli_usage.py: assertions are disabled; unset PYTHONOPTIMIZE and run without -O")
+
 bx = str(Path(sys.argv[1]).resolve())
 
 TEXT, BYTES = ["text", "json"], ["bytes"]

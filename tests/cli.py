@@ -11,7 +11,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+if not __debug__:
+    sys.exit("cli.py: assertions are disabled; unset PYTHONOPTIMIZE and run without -O")
+
 bx = str(Path(sys.argv[1]).resolve())
+consumer = str(Path(sys.argv[3]).resolve())
 
 
 def run(*args, data=b"", code=0, cwd=None):
@@ -42,6 +46,9 @@ for data in [b"", b"\n\n", b"a\x00b\r\nz", b"x" * 65535 + b"\nend", b"x" * 20000
     n = data.count(b"\n")
     assert report == dict(schema_version=1, bytes=len(data), newlines=n,
                           lines=n + int(bool(data) and not data.endswith(b"\n")))
+    # A standalone library client counts the same lines.
+    p = subprocess.run([consumer], input=data, capture_output=True, timeout=5)
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"%d lines\n" % report["lines"], b""), p
     assert run("head", "-n", "0", data=data) == b""
     assert run("head", "-n", "1", data=data) == (data[:data.index(b"\n")+1] if n else data)
     assert run("head", data=data) == data

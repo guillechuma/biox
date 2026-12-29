@@ -25,6 +25,38 @@ static void fuzz_projection(const bx_table *table, bx_slice input)
     assert(!fclose(out));
 }
 
+/* Reread a table whose headerless scan ended with status at line. Only the
+   header row can be judged differently; later rows must agree. */
+static void fuzz_header(bx_reader *reader, uint8_t delim, bx_status status, uint64_t line)
+{
+    bx_lines lines = bx_lines_init(reader, SIZE_MAX);
+    bx_table table = bx_table_init(&lines, delim, 1);
+    bx_status first = bx_table_next(&table);
+    if (first == BX_OK) {
+        for (size_t i = 0; i < table.width; ++i) {
+            size_t index;
+            assert(table.row.data[i].len);
+            assert(bx_table_column(&table, table.row.data[i], &index) == BX_OK && index == i);
+        }
+        bx_status end;
+        while ((end = bx_table_next(&table)) == BX_OK)
+            assert(table.row.len == table.width);
+        assert(end == status && table.line == line);
+    } else if (first == BX_NO_HEADER) {
+        assert(status == BX_EOF && !line);
+    } else {
+        assert(table.error_column && table.error_column <= table.width);
+        bx_slice name = table.row.data[table.error_column - 1];
+        size_t i = 0;
+        while (i + 1 < table.error_column && !bx_slice_equal(table.row.data[i], name))
+            ++i;
+        assert(name.len ? first == BX_DUPLICATE_NAME && i + 1 < table.error_column
+                        : first == BX_EMPTY_NAME);
+    }
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     uint8_t delim = size ? data[size / 2] : 0;
@@ -157,8 +189,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     assert((status == BX_EOF && pos == size) ||
            (status == BX_WIDTH && table.width != table.row.len));
+    uint64_t last = table.line;
     bx_table_free(&table);
     bx_lines_free(&it);
+    rewind(f);
+    fuzz_header(&reader, delim, status, last);
     rewind(f);
     it = bx_lines_init(&reader, SIZE_MAX);
     table = bx_table_init(&it, delim, 0);

@@ -271,6 +271,58 @@ static bx_slice literal(const char *s)
     return (bx_slice){(const uint8_t *)s, strlen(s)};
 }
 
+/* The CLI's final flush check would hide library writes that ignore errors. */
+static void write_errors(void)
+{
+    FILE *out = fopen("/dev/null", "rb"); /* rejects every write */
+    assert(out && bx_write(out, literal("x")) == BX_IO);
+
+    /* Project count fields so that each kind of write comes first: a field,
+       a separator, an ending, the newline added at EOF. Zero means filter,
+       failing on a matching row and then on the header. */
+    const struct { const char *text; size_t count; int header; } cases[] = {
+        {"a\tb\n", 2, 0}, {"\tb\n", 2, 0}, {"\tb\n", 1, 0}, {"\tb", 1, 0},
+        {"a\n", 0, 0}, {"a\n", 0, 1}
+    };
+    const size_t indices[] = {0, 1};
+    bx_predicate p;
+    assert(bx_predicate_parse(literal("1 == 'a'"), &p) == BX_OK);
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        FILE *in = tmpfile();
+        assert(in && bx_write(in, literal(cases[i].text)) == BX_OK);
+        rewind(in);
+        uint8_t scratch[8];
+        bx_reader reader = bx_reader_init(in, scratch, sizeof scratch);
+        bx_lines lines = bx_lines_init(&reader, 32);
+        bx_table table = bx_table_init(&lines, '\t', cases[i].header);
+        clearerr(out);
+        if (cases[i].count) {
+            assert(bx_table_next(&table) == BX_OK);
+            assert(bx_table_write(&table, indices, cases[i].count, out) == BX_IO);
+        } else {
+            assert(bx_filter(&table, &p, (bx_slice){0}, out) == BX_IO);
+        }
+        bx_table_free(&table);
+        bx_lines_free(&lines);
+        rewind(in);
+        clearerr(out);
+        assert(bx_head(in, out, 1) == BX_IO);
+        assert(!fclose(in));
+    }
+    fclose(out);
+
+    /* Reading a write-only stream sets its error indicator, yet later writes
+       succeed. Only the indicator can report the earlier failure. */
+    out = fopen("/dev/null", "wb");
+    assert(out && getc(out) == EOF && ferror(out));
+    assert(fwrite("x", 1, 1, out) == 1);
+    assert(bx_write(out, literal("x")) == BX_IO);
+    assert(bx_write(out, (bx_slice){0}) == BX_IO);
+    clearerr(out);
+    assert(bx_write(out, literal("x")) == BX_OK);
+    assert(!fclose(out));
+}
+
 static void decimals(void)
 {
     int64_t i = 1;
@@ -286,6 +338,15 @@ static void decimals(void)
     assert(bx_parse_f64(literal("-0e-500"), &x) == BX_OK && signbit(x));
     assert(bx_parse_f64(literal("5e-324"), &x) == BX_OK && x == DBL_TRUE_MIN);
     assert(bx_parse_f64(literal("+.125e2"), &x) == BX_OK && x == 12.5);
+
+    /* Conversion moves from the stack to the heap at 128 bytes. The value
+       depends on the last byte and must exclude the 9 after it. */
+    char text[130];
+    for (size_t len = 127; len <= 128; ++len) {
+        memset(text, '0', sizeof text);
+        memcpy(text + len - 3, "2.59", 4);
+        assert(bx_parse_f64((bx_slice){(uint8_t *)text, len}, &x) == BX_OK && x == 2.5);
+    }
 }
 
 static void moments(void)
@@ -697,5 +758,6 @@ int main(void)
     buffers();
     arenas();
     streams();
+    write_errors();
     puts("unit tests passed");
 }
