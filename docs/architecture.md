@@ -103,7 +103,9 @@ and one compensation term cannot recover every cancellation. When the sum
 of magnitudes is close to the magnitude of the sum, different merge trees
 typically agree to the last few bits. When it is vastly larger, any tree,
 including a single pass, can lose every digit: `1e100, 1e50, 1, -1e50, -1e100`
-sums exactly to 1, but bx returns 0 or 1 depending on the split. Judge
+sums exactly to 1. The serial `bx stats` command scans once without merging
+partitions and always reports 0 for that order. C callers that split it and
+merge with `bx_moments_merge` get 0 or 1 depending on the split. Judge
 results near zero by absolute error. `tests/accuracy.py` measures both cases
 against exact sums of the binary64 inputs. This is not arbitrary precision. An
 overflowing intermediate sum or mean difference rejects the update even

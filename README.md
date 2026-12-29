@@ -443,7 +443,7 @@ See [decision evaluations](evals/README.md) for read-only exercises.
 
 ```sh
 make test       # C unit, numerical accuracy and Python 3 CLI integration tests
-make sanitize   # unit and CLI tests with ASan and UBSan
+make sanitize   # unit, numerical accuracy and CLI tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
 make fuzz       # 10,000 seeded libFuzzer runs including projection round trips

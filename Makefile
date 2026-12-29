@@ -57,6 +57,8 @@ sanitize: | build
 	./build/unit-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
 	./build/fenv-san
+	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) -o build/accuracy-san
+	python3 tests/accuracy.py ./build/accuracy-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
 	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san

@@ -21,7 +21,7 @@ def measure(name, values):
     exact = sum(map(Fraction, values))
     mean = exact / len(values)
     condition = sum(abs(Fraction(x)) for x in values) / abs(exact)
-    print(f"{name}: n={len(values)} exact sum={float(exact)!r} mean={float(mean)!r} "
+    print(f"{name}: n={len(values)} exact sum={exact} mean={mean} "
           f"condition sum(|x|)/|sum(x)|={float(condition):.3g}")
 
     rows = []
@@ -47,6 +47,17 @@ check(exact == 1, "ill-conditioned: reference is not 1")
 for split, got_sum, got_mean, sum_error, mean_error in rows:
     print(f"  split {split}: sum={got_sum!r} absolute error={float(sum_error):.3g}; "
           f"mean={got_mean!r} absolute error={float(mean_error):.3g}")
+
+# A larger term arrives while the running sum holds a needed unit, so this
+# depends on compensating the smaller operand. Again the large pair cancels
+# exactly. One compensation term suffices here at every split, and 2 and 1/2
+# are representable, so require the exact results despite the conditioning.
+exact, rows = measure("larger term", [1.0, 1e100, 1.0, -1e100])
+check(exact == 2, "larger term: reference is not 2")
+for split, got_sum, got_mean, sum_error, mean_error in rows:
+    check(sum_error == 0 and mean_error == 0,
+          f"larger term: split {split}: sum={got_sum!r} mean={got_mean!r}")
+print(f"  {len(rows)} splits, all exact")
 
 # Same-sign control from the audit's variance probe, so the condition is 1.
 # These bounds belong to this fixture only. Doubles near its sum of 1e18 are
