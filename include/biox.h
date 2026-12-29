@@ -13,7 +13,7 @@ extern "C" {
 
 typedef enum {
     BX_OK, BX_EOF, BX_INVALID, BX_OVERFLOW, BX_NOMEM, BX_IO, BX_LIMIT, BX_NOT_FOUND, BX_RANGE,
-    BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH
+    BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH, BX_FENV
 } bx_status;
 
 const char *bx_status_string(bx_status status);
@@ -32,6 +32,15 @@ bx_status bx_parse_u64(bx_slice s, uint64_t *result);
 /* Optional +/- sign. Decimal floats accept dot and e/E exponents, no
    whitespace or nonfinite values. Outputs unchanged on failure. */
 bx_status bx_parse_i64(bx_slice s, int64_t *result);
+/* Floating-point contract (ADR 012): binary64 with gradual underflow,
+   masked traps, no unsafe optimizations and stable FE_TONEAREST, including
+   during stream callbacks. Only rounding is checked. Calls may raise flags.
+   Unsupported or unknown rounding returns BX_FENV without changing results
+   or accumulators for decimal conversions (including values, literals and
+   inference) and moment operations. Numeric, grouped and schema scans and
+   numeric filters (even integer predicates) reject before I/O, including
+   empty input, leaving fresh tables untouched and error_line zero.
+   Integer parsing and comparisons of parsed values need no rounding mode. */
 bx_status bx_parse_f64(bx_slice s, double *result);
 
 /* Zero-initialize. Owns the descriptor array, never the bytes. Do not copy

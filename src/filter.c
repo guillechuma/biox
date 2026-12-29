@@ -33,13 +33,8 @@ static bx_status number(bx_slice field, locale_t *locale, bx_value *out)
         }
         return bx_value_parse(field, BX_TYPE_U64, out);
     }
-    if (!*locale) {
-        *locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
-        if (!*locale)
-            return BX_NOMEM;
-    }
     double value;
-    status = bx_decimal_parse(field, *locale, &value);
+    status = bx_decimal_field(field, locale, &value);
     if (status == BX_OK)
         *out = (bx_value){.type = BX_TYPE_F64, .as.f64 = value};
     return status;
@@ -63,11 +58,7 @@ static bx_status literal(bx_slice token, bx_value *out)
     }
     if (bx_value_parse(token, BX_TYPE_BOOL, out) == BX_OK)
         return BX_OK;
-    locale_t locale = (locale_t)0;
-    bx_status status = number(token, &locale, out);
-    if (locale)
-        freelocale(locale);
-    return status;
+    return number(token, NULL, out);
 }
 
 bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out)
@@ -155,6 +146,10 @@ bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
         return BX_INVALID;
     if (predicate->name.len && !table->header)
         return BX_NO_HEADER;
+    bx_type type = predicate->rhs.type;
+    if ((type == BX_TYPE_I64 || type == BX_TYPE_U64 || type == BX_TYPE_F64) &&
+        fegetround() != FE_TONEAREST)
+        return BX_FENV;
     size_t index = predicate->column;
     locale_t locale = (locale_t)0;
     bx_status status;
@@ -174,7 +169,6 @@ bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
         bx_slice field = table->row.data[index];
         bx_value value = {0};
         if (field.len && !bx_slice_equal(field, missing_token)) {
-            bx_type type = predicate->rhs.type;
             if (type == BX_TYPE_TEXT || type == BX_TYPE_UNKNOWN)
                 value = (bx_value){.type = BX_TYPE_TEXT, .as.text = field};
             else if (type == BX_TYPE_BOOL)

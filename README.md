@@ -229,6 +229,17 @@ With no valid values, sum is zero and min, max and mean are undefined.
 Population spread needs one value; sample spread needs two. Undefined
 statistics print as `NA` or JSON `null`.
 
+Library callers must use binary64 with gradual underflow, masked traps,
+safe compiler settings and stable round-to-nearest (`FE_TONEAREST`), even
+during stream callbacks. Only rounding is checked; calls may raise exception
+flags. Decimal conversions (including literals and inference) and moment
+operations return `BX_FENV` for unsupported or unknown rounding, preserving
+results. Numeric and grouped stats, schema and numeric filters (including
+integer predicates) reject before reading or writing, even on empty input.
+Integer parsing, comparisons of parsed values and nonnumeric filters are
+unaffected. Update exhaustive status handlers for the appended enum value;
+see [ADR 012](docs/decisions/012-floating-point-environment.md).
+
 For library use, `bx_numeric_read` accepts a `bx_selection`, a missing-marker
 slice and a line iterator. Or accumulate numbers directly, with no I/O:
 

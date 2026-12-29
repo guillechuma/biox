@@ -61,13 +61,8 @@ static bx_status candidates(bx_slice s, locale_t *locale, unsigned *out)
     }
     if (s.data[pos] != '.' && s.data[pos] != 'e' && s.data[pos] != 'E')
         return BX_OK;
-    if (!*locale) {
-        *locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
-        if (!*locale)
-            return BX_NOMEM;
-    }
     double value;
-    bx_status status = bx_decimal_parse(s, *locale, &value);
+    bx_status status = bx_decimal_field(s, locale, &value);
     if (status == BX_OK)
         *out = F64;
     else if (status != BX_INVALID && status != BX_RANGE)
@@ -79,11 +74,8 @@ bx_status bx_type_infer(bx_slice field, bx_type *out)
 {
     if (!field.data && field.len)
         return BX_INVALID;
-    locale_t locale = (locale_t)0;
     unsigned mask = ALL;
-    bx_status status = field.len ? candidates(field, &locale, &mask) : BX_OK;
-    if (locale)
-        freelocale(locale);
+    bx_status status = field.len ? candidates(field, NULL, &mask) : BX_OK;
     if (status == BX_OK)
         *out = preferred(mask);
     return status;
@@ -118,6 +110,8 @@ bx_status bx_schema_read(bx_table *table, bx_slice missing_token, bx_schema *res
 {
     if (table->line || table->status != BX_OK || (!missing_token.data && missing_token.len))
         return BX_INVALID;
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
     bx_schema schema = {0};
     locale_t locale = (locale_t)0;
     unsigned char *masks = NULL;

@@ -145,7 +145,7 @@ int main(int argc, char **argv)
                 return fail(2, "expected exactly one --where expression", 0);
             bx_slice expression = {(const uint8_t *)argv[i], strlen(argv[i])};
             bx_status parsed = bx_predicate_parse(expression, &predicate);
-            if (parsed == BX_NOMEM)
+            if (parsed == BX_NOMEM || parsed == BX_FENV)
                 return fail(1, bx_status_string(parsed), 0);
             if (parsed == BX_RANGE || parsed == BX_OVERFLOW)
                 return fail(2, "numeric literal outside supported range", 0);
@@ -341,11 +341,15 @@ int main(int argc, char **argv)
     if (grouped) {
         status = cli_groups_report(&groups, group.name, sample, json);
         bx_groups_free(&groups);
+        if (status == BX_FENV)
+            return fail(1, bx_status_string(status), json);
         if (status != BX_OK)
             return fail(3, "group variance outside floating-point range", json);
     } else if (numeric) {
         bx_summary summary;
         status = bx_moments_summary(&moments, sample, &summary);
+        if (status == BX_FENV)
+            return fail(1, bx_status_string(status), json);
         if (status != BX_OK)
             return fail(3, "variance outside floating-point range", json);
         cli_numeric_report(&summary, sample, json);

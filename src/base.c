@@ -18,6 +18,7 @@ const char *bx_status_string(bx_status status)
     case BX_NO_HEADER: return "expected a header row";
     case BX_EMPTY_NAME: return "empty column name";
     case BX_DUPLICATE_NAME: return "duplicate column name";
+    case BX_FENV: return "round-to-nearest floating-point mode required";
     case BX_WIDTH: return "inconsistent row width";
     }
     return "unknown status";

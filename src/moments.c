@@ -1,4 +1,4 @@
-#include "biox.h"
+#include "decimal.h"
 
 #include <math.h>
 
@@ -29,7 +29,7 @@ static void add_squares(bx_moments *a, double scale, double squares)
     }
 }
 
-bx_status bx_moments_merge(bx_moments *acc, const bx_moments *other)
+static bx_status merge(bx_moments *acc, const bx_moments *other)
 {
     if (other->count > UINT64_MAX - acc->count ||
         other->missing > UINT64_MAX - acc->missing)
@@ -66,16 +66,32 @@ bx_status bx_moments_merge(bx_moments *acc, const bx_moments *other)
     return BX_OK;
 }
 
+bx_status bx_add_finite(bx_moments *acc, double value)
+{
+    bx_moments one = {.count = 1, .sum = value, .min = value, .max = value, .origin = value};
+    return merge(acc, &one);
+}
+
+bx_status bx_moments_merge(bx_moments *acc, const bx_moments *other)
+{
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
+    return merge(acc, other);
+}
+
 bx_status bx_moments_add(bx_moments *acc, double value)
 {
     if (!isfinite(value))
         return BX_INVALID;
-    bx_moments one = {.count = 1, .sum = value, .min = value, .max = value, .origin = value};
-    return bx_moments_merge(acc, &one);
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
+    return bx_add_finite(acc, value);
 }
 
 bx_status bx_moments_summary(const bx_moments *acc, int sample, bx_summary *out)
 {
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
     bx_summary s = {.count = acc->count, .missing = acc->missing};
     if (s.count) {
         s.min = acc->min;

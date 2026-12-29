@@ -42,6 +42,8 @@ bx_status bx_groups_read(bx_table *table, bx_column_ref group, bx_column_ref val
         return BX_INVALID;
     if (!table->header && (group.name.len || value.name.len))
         return BX_NO_HEADER;
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
     locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
     if (!locale)
         return BX_NOMEM;

@@ -20,7 +20,7 @@ $(LIB): $(OBJ)
 	$(AR) rcs $@ $^
 
 build/freq.o build/numeric.o build/lines.o: src/selection.h
-build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
+build/moments.o build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
 
 build/cli.o build/cli_report.o: src/cli_report.h
 build/cli.o build/cli_table.o: src/cli_table.h
@@ -31,13 +31,19 @@ bx: build/cli.o build/cli_table.o build/cli_report.o $(LIB)
 build/unit: tests/unit.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: bx build/unit
+build/fenv: tests/fenv.c $(LIB)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+test: bx build/unit build/fenv
 	./build/unit
+	./build/fenv
 	python3 tests/cli.py ./bx
 
 sanitize: | build
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
 	./build/unit-san
+	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
+	./build/fenv-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
 	python3 tests/cli.py ./build/bx-san
 

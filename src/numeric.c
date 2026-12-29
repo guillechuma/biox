@@ -29,7 +29,7 @@ bx_status bx_parse_i64(bx_slice s, int64_t *result)
 
 /* Use libc's decimal rounding without changing the caller's locale. Restrict
    the alphabet first: strtod alone also accepts whitespace, hex, NaN and Inf. */
-bx_status bx_decimal_parse(bx_slice s, locale_t locale, double *result)
+static bx_status decimal_parse(bx_slice s, locale_t locale, double *result)
 {
     if (!s.data || !s.len)
         return BX_INVALID;
@@ -68,12 +68,26 @@ bx_status bx_decimal_parse(bx_slice s, locale_t locale, double *result)
 
 bx_status bx_parse_f64(bx_slice s, double *result)
 {
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
     locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
     if (!locale)
         return BX_NOMEM;
-    bx_status status = bx_decimal_parse(s, locale, result);
+    bx_status status = decimal_parse(s, locale, result);
     freelocale(locale);
     return status;
+}
+
+bx_status bx_decimal_field(bx_slice s, locale_t *locale, double *result)
+{
+    if (!locale)
+        return bx_parse_f64(s, result);
+    if (!*locale) {
+        *locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+        if (!*locale)
+            return BX_NOMEM;
+    }
+    return decimal_parse(s, *locale, result);
 }
 
 bx_status bx_add_numeric_field(bx_moments *acc, bx_slice field, bx_slice missing_token,
@@ -86,8 +100,8 @@ bx_status bx_add_numeric_field(bx_moments *acc, bx_slice field, bx_slice missing
         return BX_OK;
     }
     double value;
-    bx_status status = bx_decimal_parse(field, locale, &value);
-    return status == BX_OK ? bx_moments_add(acc, value) : status;
+    bx_status status = decimal_parse(field, locale, &value);
+    return status == BX_OK ? bx_add_finite(acc, value) : status;
 }
 
 bx_status bx_numeric_read(bx_lines *lines, bx_selection selection, bx_slice missing_token,
@@ -96,6 +110,8 @@ bx_status bx_numeric_read(bx_lines *lines, bx_selection selection, bx_slice miss
     *error_line = 0;
     if (!missing_token.data && missing_token.len)
         return BX_INVALID;
+    if (fegetround() != FE_TONEAREST)
+        return BX_FENV;
     locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
     if (!locale)
         return BX_NOMEM;
