@@ -319,6 +319,69 @@ static void moments(void)
     assert(bx_moments_summary(&a, 1, &s) == BX_RANGE && s.variance == 1e308);
 }
 
+static void check_projection(bx_slice input, uint8_t delimiter, int header,
+                             const size_t *indices, size_t count, bx_slice expected)
+{
+    FILE *f = tmpfile(), *out = tmpfile();
+    assert(f && out && bx_write(f, input) == BX_OK);
+    rewind(f);
+    uint8_t scratch[8], projected[8];
+    bx_reader reader = bx_reader_init(f, scratch, 1);
+    bx_lines lines = bx_lines_init(&reader, SIZE_MAX);
+    bx_table table = bx_table_init(&lines, delimiter, header);
+    bx_status status;
+    while ((status = bx_table_next(&table)) == BX_OK)
+        assert(bx_table_write(&table, indices, count, out) == BX_OK);
+    assert(status == BX_EOF);
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+
+    for (size_t n = 1; n <= sizeof scratch; ++n) {
+        rewind(f);
+        rewind(out);
+        reader = bx_reader_init(f, scratch, n);
+        lines = bx_lines_init(&reader, SIZE_MAX);
+        table = bx_table_init(&lines, delimiter, header);
+        bx_reader other = bx_reader_init(out, projected, n);
+        bx_lines rows = bx_lines_init(&other, SIZE_MAX);
+        bx_table result = bx_table_init(&rows, delimiter, header);
+        size_t pos = 0;
+        while ((status = bx_table_next(&table)) == BX_OK) {
+            assert(bx_table_next(&result) == BX_OK && result.width == count);
+            assert(result.raw.len <= expected.len - pos);
+            assert(!memcmp(result.raw.data, expected.data + pos, result.raw.len));
+            pos += result.raw.len;
+            for (size_t i = 0; i < count; ++i)
+                assert(bx_slice_equal(result.row.data[i], table.row.data[indices[i]]));
+        }
+        assert(status == BX_EOF && pos == expected.len && bx_table_next(&result) == BX_EOF);
+        bx_table_free(&result);
+        bx_lines_free(&rows);
+        bx_table_free(&table);
+        bx_lines_free(&lines);
+    }
+    assert(!fclose(f) && !fclose(out));
+}
+
+static void projections(void)
+{
+    const size_t first[] = {0, 1};
+    check_projection(literal("a\r\tx\na\tx\n"), '\t', 0, first, 1, literal("a\r\r\na\n"));
+    check_projection(literal("a\r\rb\n"), '\r', 0, first, 2, literal("a\r\r\n"));
+    check_projection(literal("a\rb\n"), '\r', 0, first, 2, literal("a\rb\n"));
+    check_projection(literal("a\r\tb\n"), '\t', 0, first, 2, literal("a\r\tb\n"));
+    check_projection(literal("a\r\rb\r\na\r\rb"), '\r', 0, first, 2, literal("a\r\r\na\r"));
+    check_projection(literal("\rx\n\r"), '\r', 0, first, 1, literal("\n\n"));
+    const size_t reverse[] = {1, 0};
+    check_projection(literal("id\r|name\n1\r|a\r\n2\r|b"), '|', 1, reverse, 2,
+                     literal("name|id\r\r\na|1\r\r\nb|2\r"));
+    const size_t repeat[] = {1, 0, 0};
+    const uint8_t input[] = "\0\xff\r\r|x\n|y\n";
+    const uint8_t expected[] = "x|\0\xff\r\r|\0\xff\r\r\r\ny||\n";
+    check_projection((bx_slice){input, sizeof input - 1}, '|', 0, repeat, 3,
+                     (bx_slice){expected, sizeof expected - 1});
+}
+
 static void tables(void)
 {
     FILE *f = tmpfile(), *out = tmpfile();
@@ -495,6 +558,7 @@ int main(void)
     comparisons();
     schemas();
     tables();
+    projections();
     decimals();
     moments();
     frequencies();

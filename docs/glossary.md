@@ -73,7 +73,9 @@ limits, and an example where a nearby term would mean something different.
   its column name and any text literal from the expression. A filter keeps
   matching rows, in input order, without changing their fields.
 - **Projection** — emit selected fields of a row in a specified order, without
-  changing field contents or sorting rows.
+  changing field contents or sorting rows. Preserve the separator and ending,
+  except that a trailing content CR (including a separator before an empty
+  field) requires CRLF instead of LF, and a sole empty field at EOF gets LF.
 - **Frequency** — number of data lines having exactly the same selected
   bytes. Total includes repeated and empty values, excluding the header.
   Distinct counts the number of unique byte strings. Percentages use total

@@ -64,6 +64,7 @@ support separate from general table and byte-stream semantics.
 - [008 — Platform support](decisions/008-platform-support.md)
 - [009 — Performance priorities](decisions/009-performance-priorities.md)
 - [010 — Explicit parallelism](decisions/010-explicit-parallelism.md)
+- [011 — Projection round trips](decisions/011-projection-round-trips.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

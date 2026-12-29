@@ -52,7 +52,10 @@ bench-freq: bx
 
 fuzz: | build
 	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz.c $(SRC) $(LDLIBS) -o build/fuzz
-	./build/fuzz -runs=10000
+	# fuzz_projection selects [0] with tab and [1, 1] with CR, respectively.
+	printf 'd\r\tx\n' > build/field-cr
+	printf 'a\r\rb\n' > build/delimiter-cr
+	./build/fuzz -runs=10000 -seed_inputs=build/field-cr,build/delimiter-cr
 
 clean:
 	rm -rf build bx

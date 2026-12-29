@@ -2,6 +2,29 @@
 #include <assert.h>
 #include <math.h>
 
+static void fuzz_projection(const bx_table *table, bx_slice input)
+{
+    size_t indices[4];
+    size_t count = 1 + input.data[0] % 4;
+    for (size_t i = 0; i < count; ++i)
+        indices[i] = input.data[i % input.len] % table->width;
+
+    FILE *out = tmpfile();
+    assert(out && bx_table_write(table, indices, count, out) == BX_OK);
+    rewind(out);
+    uint8_t scratch[8];
+    bx_reader reader = bx_reader_init(out, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, SIZE_MAX);
+    bx_table result = bx_table_init(&lines, table->delimiter, 0);
+    assert(bx_table_next(&result) == BX_OK && result.width == count);
+    for (size_t i = 0; i < count; ++i)
+        assert(bx_slice_equal(result.row.data[i], table->row.data[indices[i]]));
+    assert(bx_table_next(&result) == BX_EOF);
+    bx_table_free(&result);
+    bx_lines_free(&lines);
+    assert(!fclose(out));
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     uint8_t delim = size ? data[size / 2] : 0;
@@ -117,6 +140,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     bx_status status;
     while ((status = bx_table_next(&table)) == BX_OK) {
         assert(table.row.len == table.width && table.width > 0);
+        /* Limit temporary file I/O to one projection per input. */
+        if (table.line == 1 && delim != '\n')
+            fuzz_projection(&table, input);
         for (size_t j = 0; j < table.width; ++j) {
             if (j)
                 assert(pos < size && data[pos++] == delim);

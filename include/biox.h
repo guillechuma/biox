@@ -165,9 +165,10 @@ typedef struct {
 bx_status bx_table_resolve(bx_table *table, bx_column_ref ref, size_t *index);
 /* After a valid header, resolve an exact name to a zero-based index. */
 bx_status bx_table_column(const bx_table *table, bx_slice name, size_t *index);
-/* Project the current row in index order, preserving delimiter and ending.
-   A sole empty unterminated field gets LF to keep its row. Checks all
-   indices before writing. Caller flushes/closes out. */
+/* Project the current row in index order, preserving fields and delimiter.
+   Preserve the ending except: use CRLF instead of LF if the projection ends
+   in CR (field byte or delimiter), and add LF for a sole empty field at EOF.
+   Checks all indices before writing. Caller flushes/closes out. */
 bx_status bx_table_write(const bx_table *table, const size_t *indices, size_t count, FILE *out);
 void bx_table_free(bx_table *table);
 

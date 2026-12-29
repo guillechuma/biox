@@ -124,6 +124,16 @@ assert run("select", "--columns", "expression,sample", data=data) == b"expressio
 assert run("select", "-c", "1,expression", data=data) == run("select", "-c", "1,3", data=data)
 assert run("select", "-d", "|", "-c", "2,1", data=b"\x00|a\n|b\n") == b"a|\x00\nb|\n"
 assert run("select", "-c", "2", data=b"v\t1\nw\t") == b"1\n\n"
+keys = b"a\r\tx\na\tx\n"
+projected = run("select", "-c", "1", data=keys)
+assert projected == b"a\r\r\na\n", projected
+assert freq(projected) == freq(keys, "-c", "1") == dict(
+    schema_version=1, total=2, distinct=2,
+    frequencies=[dict(value="a", count=1), dict(value="a\r", count=1)])
+assert run("select", "-d", "\r", "-c", "1,2", data=b"a\r\rb\n") == b"a\r\r\n"
+repeated = run("select", "--header", "-c", "1,1", data=b"id\r\tx\n")
+assert repeated == b"id\r\tid\r\r\n"
+assert b"duplicate" in run("validate", "--header", data=repeated, code=3)
 assert run("select", "-c", "kind", "-d", ";", data=b"id;kind\n") == b"kind\n"
 assert run("select", "-c", "1", data=b"") == b""
 assert run("select", "-c", "z", data=b"key\tz\n" + b"x"*90000 + b"\tend") == b"z\nend"

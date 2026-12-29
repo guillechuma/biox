@@ -43,8 +43,10 @@ data. There is no CSV quoting or whitespace normalization. Only `schema` infers 
 - **select** checks the same structure while streaming a projection. Use
   `-c` / `--columns` with comma-separated positions, names or both. Names
   imply a header. Output includes the projected header and follows the
-  requested order, even for repeated columns. The separator and line endings
-  are retained, except a sole empty field at EOF gets LF to preserve its row.
+  requested order, even for repeated columns. Field bytes and the separator
+  are preserved. Line endings are retained with two exceptions: if projected
+  content ends in CR (even a separator), LF becomes CRLF so the CR survives
+  reparsing. A sole empty field at EOF gets LF to preserve its row.
   Output is bytes, not JSON. Earlier rows may already be written when a later
   row fails; validate first if necessary.
 - **freq** and **ungrouped stats** require explicit `--header` for a named column.
@@ -54,6 +56,14 @@ data. There is no CSV quoting or whitespace normalization. Only `schema` infers 
 Names are exact and case-sensitive. Decimal selectors are always 1-based
 positions. Use positions for numeric names, names starting with a dash or
 names containing a comma in a selection list. Spaces in a list are literal.
+
+For example, the first key ends in CR. Both commands report two distinct
+keys, `a` and `a\r`, once each. The intermediate bytes are `a\r\r\na\n`.
+
+```sh
+printf 'a\r\tx\na\tx\n' | ./bx freq -c 1 --json
+printf 'a\r\tx\na\tx\n' | ./bx select -c 1 | ./bx freq --json
+```
 
 ### Library
 
@@ -410,7 +420,7 @@ make test       # C unit tests and Python 3 CLI integration tests
 make sanitize   # unit and CLI tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
-make fuzz       # 10,000 map, split, line and statistics checks with libFuzzer
+make fuzz       # 10,000 seeded libFuzzer runs including projection round trips
 make clean
 ```
 

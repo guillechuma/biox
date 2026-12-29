@@ -103,9 +103,17 @@ bx_status bx_table_write(const bx_table *table, const size_t *indices, size_t co
         if (status != BX_OK)
             return status;
     }
+    bx_slice last = table->row.data[indices[count - 1]];
     /* A sole empty field at EOF would otherwise disappear entirely. */
-    if (!table->ending.len && count == 1 && !table->row.data[indices[0]].len)
+    if (!table->ending.len && count == 1 && !last.len)
         return putc('\n', out) == EOF ? BX_IO : BX_OK;
+    /* Keep LF from absorbing a data byte or separator into CRLF. */
+    if (table->ending.len == 1) {
+        int ends_in_cr = last.len ? last.data[last.len - 1] == '\r'
+                                  : count > 1 && table->delimiter == '\r';
+        if (ends_in_cr && putc('\r', out) == EOF)
+            return BX_IO;
+    }
     return bx_write(out, table->ending);
 }
 
