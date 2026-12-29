@@ -283,4 +283,44 @@ entries = stats(many, *positional)["groups"]
 assert len(entries) == 1500
 for i, entry in enumerate(entries):
     assert entry["group"] == f"key-{i}" and entry["mean"] == 2 and entry["variance"] == 1
+
+# A selector is a position only if every byte is a digit, whatever its length.
+huge = str(2**64)
+
+
+def selected(selector, data, code=0):
+    """Run one selector through every command, returning stdout or stderr."""
+    return [run(*args, data=data, code=code) for args in [
+        ("freq", "--header", "-c", selector),
+        ("stats", "--header", "-c", selector),
+        ("stats", "--header", "-c", selector, "--group-by", "1"),
+        ("stats", "--header", "-c", "1", "--group-by", selector),
+        ("select", "--header", "-c", selector),
+        ("filter", "--header", "--where", selector + " > 1")]]
+
+
+for column in [huge + "x", "9" * 60 + "_a", huge + "-1", str(2**64 - 1) + "x", "0x", "00x", "1x", "+1"]:
+    data = f"id\t{column}\n1\t2\n3\t4\n".encode()
+    expected = selected("2", data)
+    # Grouped text output labels the key with the name, when given one.
+    expected[3] = expected[3].replace(b"group\t", column.encode() + b"\t", 1)
+    assert selected(column, data) == expected
+    assert run("select", "-c", column, data=data) == f"{column}\n2\n4\n".encode()
+    assert run("select", "-c", f"{column},01", data=data) == run("select", "-c", "2,1", data=data)
+    for args in [("freq", "-c", column), ("stats", "-c", column),
+                 ("stats", "-c", "1", "--group-by", column), ("filter", "--where", column + " > 1")]:
+        assert b"named columns require --header" in run(*args, data=data, code=2)
+    for err in selected(column, b"id\tother\n1\t2\n", code=3):
+        assert b"unknown column name" in err and column.encode() in err
+
+data = b"id\tn\n1\t2\n3\t4\n"
+for position in ["02", "0" * 30 + "2"]:
+    assert selected(position, data) == selected("2", data)
+# Digits never name a column, even if the header contains the same bytes.
+for bad in ["0", "00", huge, "9" * 60, "-1", "-1x", f"-{huge}x"]:
+    selected(bad, f"id\t{bad}\n1\t2\n".encode(), code=2)
+for err in selected(str(2**64 - 1), data, code=3):
+    assert b"missing column" in err
+# Counts are not selectors and keep the integer parser's precedence.
+assert b"exceeds" in run("head", "-n", huge + "x", code=2)
 print("CLI tests passed")

@@ -1,4 +1,5 @@
 #include "decimal.h"
+#include "selector.h"
 
 #include <errno.h>
 #include <string.h>
@@ -75,10 +76,9 @@ bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out)
         return BX_INVALID;
     bx_predicate p = {0};
     uint64_t position;
-    bx_status status = bx_parse_u64(column, &position);
-    if (status == BX_INVALID)
+    if (!selector_is_position(column))
         p.name = column;
-    else if (status != BX_OK || !position || position > SIZE_MAX)
+    else if (bx_parse_u64(column, &position) != BX_OK || !position || position > SIZE_MAX)
         return BX_INVALID;
     else
         p.column = (size_t)position - 1;
@@ -93,7 +93,7 @@ bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out)
     else p.op = op == '=' ? BX_EQ : BX_NE;
 
     bx_slice token = trim((bx_slice){expression.data + i, expression.len - i});
-    status = literal(token, &p.rhs);
+    bx_status status = literal(token, &p.rhs);
     if (status != BX_OK)
         return status;
     if (p.rhs.type == BX_TYPE_UNKNOWN && p.op != BX_EQ && p.op != BX_NE)

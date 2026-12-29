@@ -2,6 +2,8 @@
 
 The C17 library is the product. The CLI depends on the public header; the
 library never depends on CLI option parsing, formatting, or process state.
+One internal header-only rule, `selector.h`, is shared by predicates and CLI
+arguments: classify the whole token as a position or name, then convert.
 
 | Layer | Sources | Responsibility |
 | --- | --- | --- |

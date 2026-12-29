@@ -53,9 +53,12 @@ data. There is no CSV quoting or whitespace normalization. Only `schema` infers 
   They check that the requested field exists but do not validate unrelated
   columns. With positional selection, `--header` just skips the first row.
 
-Names are exact and case-sensitive. Decimal selectors are always 1-based
-positions. Use positions for numeric names, names starting with a dash or
-names containing a comma in a selection list. Spaces in a list are literal.
+Names are exact and case-sensitive. A selector made up entirely of ASCII
+digits is always a 1-based position; zero and out-of-range values are
+errors. Anything else is a name, however long its leading digits: `01` is
+position 1, but `1x` and `18446744073709551616x` are names. Use positions
+for numeric names, names starting with a dash or names containing a comma
+in a selection list. Spaces in a list are literal.
 
 For example, the first key ends in CR. Both commands report two distinct
 keys, `a` and `a\r`, once each. The intermediate bytes are `a\r\r\na\n`.

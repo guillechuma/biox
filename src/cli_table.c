@@ -1,4 +1,5 @@
 #include "cli_table.h"
+#include "selector.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -19,14 +20,13 @@ static bx_status parse_columns(const char *list, bx_slices *parts, size_t **indi
         return BX_NOMEM;
     for (size_t i = 0; i < parts->len; ++i) {
         bx_slice part = parts->data[i];
-        if (!part.len)
+        if (!part.len || part.data[0] == '-')
             return BX_INVALID;
         uint64_t n;
-        status = bx_parse_u64(part, &n);
-        if (status == BX_INVALID && part.data[0] != '-') {
+        if (!selector_is_position(part)) {
             (*indices)[i] = SIZE_MAX;
             *header = 1;
-        } else if (status != BX_OK || !n || n > SIZE_MAX) {
+        } else if (bx_parse_u64(part, &n) != BX_OK || !n || n > SIZE_MAX) {
             return BX_INVALID;
         } else {
             (*indices)[i] = (size_t)n - 1;

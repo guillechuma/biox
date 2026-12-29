@@ -1,6 +1,7 @@
 #include "biox.h"
 #include "cli_report.h"
 #include "cli_table.h"
+#include "selector.h"
 
 #include <errno.h>
 #include <fenv.h>
@@ -171,18 +172,18 @@ int main(int argc, char **argv)
             if (++i == argc || !argv[i][0] || argv[i][0] == '-')
                 return fail(2, "expected a column number or name", json);
             bx_slice token = {(const uint8_t *)argv[i], strlen(argv[i])};
-            uint64_t column;
-            bx_status parsed = bx_parse_u64(token, &column);
-            if (parsed != BX_INVALID && (parsed != BX_OK || !column || column > SIZE_MAX))
+            int position = selector_is_position(token);
+            uint64_t column = 0;
+            if (position && (bx_parse_u64(token, &column) != BX_OK || !column || column > SIZE_MAX))
                 return fail(2, "column must be a positive integer in range", json);
             if (key) {
                 grouped = 1;
-                if (parsed == BX_INVALID)
-                    group.name = token;
-                else
+                if (position)
                     group.index = (size_t)column - 1;
+                else
+                    group.name = token;
             } else {
-                name = parsed == BX_INVALID ? argv[i] : NULL;
+                name = position ? NULL : argv[i];
                 selection.column = name ? SIZE_MAX : (size_t)column - 1;
             }
         } else if (options && table && (!strcmp(arg, "-d") || !strcmp(arg, "--delimiter"))) {

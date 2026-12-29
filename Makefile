@@ -28,6 +28,7 @@ $(LIB): $(OBJ)
 build/freq.o build/numeric.o build/lines.o: src/selection.h
 build/moments.o build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
 
+build/cli.o build/cli_table.o build/filter.o: src/selector.h
 build/cli.o build/cli_report.o: src/cli_report.h
 build/cli.o build/cli_table.o: src/cli_table.h
 

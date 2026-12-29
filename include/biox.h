@@ -215,7 +215,8 @@ typedef struct {
     bx_value rhs;
 } bx_predicate;
 
-/* Parse one comparison. Positions in expressions are 1-based. The
+/* Parse one comparison. A column of only ASCII digits is a 1-based position
+   (BX_INVALID if zero or out of range), otherwise a name. The
    predicate borrows column names and text literals from expression. */
 bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out);
 bx_status bx_predicate_test(const bx_predicate *predicate, bx_value value, int *matches);

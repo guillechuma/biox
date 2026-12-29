@@ -89,6 +89,11 @@ static void slices(void)
     const uint8_t max[] = "018446744073709551615";
     assert(bx_parse_u64((bx_slice){max, 21}, &value) == BX_OK);
     assert(value == UINT64_MAX);
+    /* Integer status precedence: range is reported before a later bad byte. */
+    const uint8_t mixed[] = "18446744073709551616x";
+    assert(bx_parse_u64((bx_slice){mixed, 21}, &value) == BX_OVERFLOW);
+    assert(bx_parse_u64((bx_slice){mixed + 18, 3}, &value) == BX_INVALID);
+    assert(value == UINT64_MAX);
 }
 
 static void lines(void)
@@ -508,6 +513,37 @@ static void comparisons(void)
     assert(bx_predicate_test(&p, (bx_value){0}, &match) == BX_OK && match);
 }
 
+static void predicate_selectors(void)
+{
+    static const char *const names[] = {
+        "18446744073709551616x", "99999999999999999999999999999999999999 x",
+        "18446744073709551616-1", "18446744073709551615x", "0x", "00x", "1x", "+1", "1.0"
+    };
+    bx_predicate p;
+    char text[96];
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        snprintf(text, sizeof text, " %s == 1", names[i]);
+        assert(bx_predicate_parse(literal(text), &p) == BX_OK);
+        assert(bx_slice_equal(p.name, literal(names[i])));
+    }
+    static const char *const positions[] = {"2", "02", "000000000000000000000000000002"};
+    for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
+        snprintf(text, sizeof text, "%s == 1", positions[i]);
+        assert(bx_predicate_parse(literal(text), &p) == BX_OK && !p.name.len && p.column == 1);
+    }
+    static const char *const invalid[] = {
+        "0", "00", "18446744073709551616", "99999999999999999999999999999999999999",
+        "-1", "-1x", "-18446744073709551616x"
+    };
+    p = (bx_predicate){.column = 42};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        snprintf(text, sizeof text, "%s == 1", invalid[i]);
+        assert(bx_predicate_parse(literal(text), &p) == BX_INVALID && p.column == 42);
+    }
+    /* Literals keep the integer parser's precedence, not the selector rule. */
+    assert(bx_predicate_parse(literal("1 == 18446744073709551616x"), &p) == BX_OVERFLOW);
+}
+
 static bx_status grouped_input(const char *text, bx_groups *result)
 {
     FILE *f = tmpfile();
@@ -556,6 +592,7 @@ int main(void)
 {
     grouped_stats();
     comparisons();
+    predicate_selectors();
     schemas();
     tables();
     projections();

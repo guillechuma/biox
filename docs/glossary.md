@@ -54,6 +54,10 @@ limits, and an example where a nearby term would mean something different.
   never truncates it, and does not limit previously reserved capacity.
 - **Column** — a field position, zero-based in `bx_field` and one-based in
   CLI arguments. A name resolves to one such position.
+- **Selector** — text choosing a column in a CLI argument or predicate. Only
+  ASCII digits: a one-based position. Anything else: an exact header name,
+  subject to each command's grammar (no leading dash; no comma in a list).
+  The whole token decides, not whether its numeric prefix fits an integer.
 - **Row** — in a plain delimited table, the fields of one physical line,
   excluding its line terminator. Row fields borrow bytes until the next read.
 - **Header** — an optional first row naming columns. Indexed headers have
