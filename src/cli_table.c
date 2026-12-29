@@ -6,17 +6,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* SIZE_MAX denotes a name until we have the first row. */
-static bx_status parse_columns(const char *list, bx_slices *parts, size_t **indices, int *header)
+static bx_status parse_columns(const char *list, cli_columns *columns)
 {
+    bx_slices *parts = &columns->parts;
     bx_slice arg = {(const uint8_t *)list, strlen(list)};
     bx_status status = bx_split(arg, ',', SIZE_MAX, parts);
     if (status != BX_OK)
         return status;
-    if (parts->len > SIZE_MAX / sizeof **indices)
+    if (parts->len > SIZE_MAX / sizeof *columns->indices)
         return BX_OVERFLOW;
-    *indices = malloc(parts->len * sizeof **indices);
-    if (!*indices)
+    columns->indices = malloc(parts->len * sizeof *columns->indices);
+    if (!columns->indices)
         return BX_NOMEM;
     for (size_t i = 0; i < parts->len; ++i) {
         bx_slice part = parts->data[i];
@@ -24,26 +24,39 @@ static bx_status parse_columns(const char *list, bx_slices *parts, size_t **indi
             return BX_INVALID;
         uint64_t n;
         if (!selector_is_position(part)) {
-            (*indices)[i] = SIZE_MAX;
-            *header = 1;
+            columns->indices[i] = SIZE_MAX;
+            columns->named = 1;
         } else if (bx_parse_u64(part, &n) != BX_OK || !n || n > SIZE_MAX) {
             return BX_INVALID;
         } else {
-            (*indices)[i] = (size_t)n - 1;
+            columns->indices[i] = (size_t)n - 1;
         }
     }
     return BX_OK;
 }
 
-bx_status cli_table_scan(bx_lines *lines, bx_selection *selection, const char *name,
-                         const char *columns, cli_table_info *info)
+bx_status cli_columns_parse(const char *list, cli_columns *columns)
 {
-    bx_slices parts = {0};
-    size_t *indices = NULL;
-    bx_table table = bx_table_init(lines, selection->delimiter, selection->header);
+    *columns = (cli_columns){0};
+    bx_status status = parse_columns(list, columns);
+    if (status != BX_OK)
+        cli_columns_free(columns);
+    return status;
+}
+
+void cli_columns_free(cli_columns *columns)
+{
+    bx_slices_free(&columns->parts);
+    free(columns->indices);
+    *columns = (cli_columns){0};
+}
+
+bx_status cli_table_scan(bx_lines *lines, bx_selection *selection, const char *name,
+                         cli_columns *columns, cli_table_info *info)
+{
+    int header = selection->header || (columns && columns->named);
+    bx_table table = bx_table_init(lines, selection->delimiter, header);
     bx_status status = BX_OK;
-    if (columns)
-        status = parse_columns(columns, &parts, &indices, &table.header);
     while (status == BX_OK && (status = bx_table_next(&table)) == BX_OK) {
         if (name) {
             info->unknown = (bx_slice){(const uint8_t *)name, strlen(name)};
@@ -51,23 +64,24 @@ bx_status cli_table_scan(bx_lines *lines, bx_selection *selection, const char *n
             selection->header = 0;
             break;
         }
-        if (table.line == 1) {
-            for (size_t i = 0; i < parts.len; ++i) {
-                if (indices[i] == SIZE_MAX) {
-                    status = bx_table_column(&table, parts.data[i], &indices[i]);
+        if (columns && table.line == 1) {
+            for (size_t i = 0; i < columns->parts.len; ++i) {
+                size_t *index = &columns->indices[i];
+                if (*index == SIZE_MAX) {
+                    status = bx_table_column(&table, columns->parts.data[i], index);
                     if (status != BX_OK) {
-                        info->unknown = parts.data[i];
+                        info->unknown = columns->parts.data[i];
                         break;
                     }
-                } else if (indices[i] >= table.width) {
-                    info->column = indices[i] + 1;
+                } else if (*index >= table.width) {
+                    info->column = *index + 1;
                     status = BX_NOT_FOUND;
                     break;
                 }
             }
         }
         if (columns && status == BX_OK)
-            status = bx_table_write(&table, indices, parts.len, stdout);
+            status = bx_table_write(&table, columns->indices, columns->parts.len, stdout);
     }
     int saved = errno;
     info->line = table.line;
@@ -77,8 +91,6 @@ bx_status cli_table_scan(bx_lines *lines, bx_selection *selection, const char *n
     if (table.error_column)
         info->column = table.error_column;
     bx_table_free(&table);
-    bx_slices_free(&parts);
-    free(indices);
     errno = saved;
     return status == BX_EOF ? BX_OK : status;
 }

@@ -52,6 +52,7 @@ test: bx build/unit build/fenv build/accuracy build/cli-fenv
 	./build/fenv
 	python3 tests/accuracy.py ./build/accuracy
 	python3 tests/cli.py ./bx ./build/cli-fenv
+	python3 tests/cli_usage.py ./bx
 
 sanitize: | build
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
@@ -63,6 +64,7 @@ sanitize: | build
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
 	$(COMPILE) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
 	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san
+	python3 tests/cli_usage.py ./build/bx-san
 
 build/lines-bench: bench/lines.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@

@@ -66,6 +66,7 @@ support separate from general table and byte-stream semantics.
 - [010 — Explicit parallelism](decisions/010-explicit-parallelism.md)
 - [011 — Projection round trips](decisions/011-projection-round-trips.md)
 - [012 — Floating-point environment](decisions/012-floating-point-environment.md)
+- [013 — CLI usage precedence](decisions/013-cli-usage-precedence.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

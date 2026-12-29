@@ -18,7 +18,14 @@ printf 'a\nb' | ./bx inspect --json
 
 All file operations accept one file, `-`, or omitted input for stdin. Use `--` before a filename beginning with a dash. `inspect` counts LF bytes as newlines and includes a nonempty final fragment in the line count. Empty input has zero lines. `head` copies up to N lines (default 10) without changing CRLF, embedded NULs, or missing final newlines. Neither `head` nor `inspect` buffers whole lines or files.
 
-Results go to stdout; diagnostics go to stderr. `inspect --json`, `validate --json`, `schema --json`, `stats --json` and `freq --json` emit versioned JSON objects and use JSON diagnostics after the flag is parsed. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data. In a pipeline, [check every stage](#check-pipelines).
+Results go to stdout; diagnostics go to stderr. The reports `inspect`, `validate`, `schema`, `stats` and `freq` accept `--json` anywhere before `--`. They then emit versioned JSON objects and JSON diagnostics, even for a usage error earlier on the command line. After `--`, `--json` is a filename. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data. In a pipeline, [check every stage](#check-pipelines).
+
+Usage errors are reported before opening the input, and a failure to open it
+before any error in its data. A malformed `select` list therefore exits 2 even
+if the file is missing. An unknown column name or out-of-range position can
+only be found in the data and exits 3. Library failures (1) and later read
+failures (4) have no fixed place in this order; see
+[ADR 013](docs/decisions/013-cli-usage-precedence.md).
 
 ## Validate tables and select columns
 

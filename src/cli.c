@@ -19,11 +19,13 @@ static void usage(FILE *out)
           "      --sample                      Divide variance by n-1 (stats only)\n"
           "      --missing TOKEN               Stats/schema/filter marker (default NA)\n"
           "      -c, --column N|NAME           1-based position or name with --header\n"
-          "  bx filter --where EXPR [FILE]     Keep matching rows, e.g. 'age >= 30'\n"
+          "  bx filter [OPTIONS] [--] [FILE]   Keep matching rows\n"
+          "      --where EXPR                  Required, e.g. 'age >= 30'\n"
           "      Operators: == != < <= > >=    Quote text; use == null for missing\n"
-          "  bx select --columns LIST [FILE]   Project comma-separated positions/names\n"
-          "  bx schema [OPTIONS] [FILE]        Infer types and count missing fields\n"
-          "  bx validate [OPTIONS] [FILE]      Check row widths and optional header\n"
+          "  bx select [OPTIONS] [--] [FILE]   Project columns in the listed order\n"
+          "      -c, --columns LIST            Required, comma-separated positions/names\n"
+          "  bx schema [OPTIONS] [--] [FILE]   Infer types and count missing fields\n"
+          "  bx validate [OPTIONS] [--] [FILE] Check row widths and optional header\n"
           "  Table options:\n"
           "      -d, --delimiter BYTE          Default tab; no CSV quoting\n"
           "      --header                      First line is a header (implied by named select)\n"
@@ -111,9 +113,11 @@ int main(int argc, char **argv)
     int infer = !strcmp(argv[1], "schema");
     int filter = !strcmp(argv[1], "filter");
     int table = freq || numeric || project || validate || infer || filter;
+    int reports = inspect || freq || numeric || validate || infer;
     bx_predicate predicate = {0};
     int have_where = 0;
     const char *name = NULL, *columns = NULL;
+    cli_columns projection = {0};
     if (!inspect && !table && !head)
         return fail(2, "unknown command; see bx --help", 0);
 
@@ -124,7 +128,7 @@ int main(int argc, char **argv)
     bx_slice missing = {(const uint8_t *)"NA", 2};
     bx_selection selection = {.column = SIZE_MAX, .delimiter = '\t'};
     uint64_t lines = 10;
-    if (table && !project && !filter) {
+    if (reports) {
         for (int i = 2; i < argc && strcmp(argv[i], "--"); ++i)
             if (!strcmp(argv[i], "--json"))
                 json = 1;
@@ -136,9 +140,7 @@ int main(int argc, char **argv)
         } else if (options && !strcmp(arg, "--help")) {
             usage(stdout);
             return finish(0);
-        } else if (options && inspect && !strcmp(arg, "--json")) {
-            json = 1;
-        } else if (options && table && !project && !filter && !strcmp(arg, "--json")) {
+        } else if (options && reports && !strcmp(arg, "--json")) {
             continue;
         } else if (options && numeric && !strcmp(arg, "--sample")) {
             sample = 1;
@@ -221,14 +223,24 @@ int main(int argc, char **argv)
         return fail(2, "named columns require --header", json);
     if (project && !columns)
         return fail(2, "select requires --columns LIST", 0);
+    if (project) {
+        bx_status parsed = cli_columns_parse(columns, &projection);
+        if (parsed == BX_INVALID)
+            return fail(2, "expected nonempty names or positive positions in --columns", 0);
+        if (parsed != BX_OK)
+            return fail(1, bx_status_string(parsed), 0);
+    }
 
     /* Named stats resolve the header before entering bx_numeric_read. */
     if (numeric && !grouped && name && fegetround() != FE_TONEAREST)
         return fail(1, bx_status_string(BX_FENV), json);
 
     FILE *in = !path || !strcmp(path, "-") ? stdin : fopen(path, "rb");
-    if (!in)
-        return io_error("open input", path, errno, json);
+    if (!in) {
+        int open_errno = errno;
+        cli_columns_free(&projection);
+        return io_error("open input", path, open_errno, json);
+    }
     const char *source = in == stdin ? "stdin" : path;
     errno = 0;
     uint8_t scratch[65536];
@@ -268,7 +280,8 @@ int main(int argc, char **argv)
             errno = read_errno;
             scan_failed = status != BX_OK;
         } else if (name || project || validate) {
-            status = cli_table_scan(&rows, &selection, name, columns, &info);
+            status = cli_table_scan(&rows, &selection, name,
+                                    project ? &projection : NULL, &info);
             scan_failed = status != BX_OK;
         }
         if (!scan_failed && numeric && !grouped)
@@ -279,6 +292,7 @@ int main(int argc, char **argv)
             ++error_line;
         saved = errno;
         bx_lines_free(&rows);
+        cli_columns_free(&projection);
     } else {
         status = inspect ? bx_inspect(&reader, &stats) : bx_head(in, stdout, lines);
         saved = errno;
@@ -298,8 +312,6 @@ int main(int argc, char **argv)
                 source, info.line, info.column, reason);
         return 3;
     }
-    if (project && scan_failed && status == BX_INVALID)
-        return fail(2, "expected nonempty names or positive positions in --columns", json);
     if (scan_failed && (status == BX_NO_HEADER || status == BX_EMPTY_NAME ||
                         status == BX_DUPLICATE_NAME || status == BX_WIDTH || status == BX_NOT_FOUND))
         return cli_table_error(&info, status, source, json);
