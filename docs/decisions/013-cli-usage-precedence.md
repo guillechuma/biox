@@ -19,6 +19,12 @@ opening for other numeric scans. Allocation can fail at any stage.
 **Why.** A command that can never succeed should say so whether or not its
 file exists. Diagnostics should not change format with argument order.
 
+**Alternatives.** Documenting the old order would have kept exit codes
+unchanged, but left `select` and `inspect` as exceptions to remember. A
+command framework could derive help, discovery and parsing from one source,
+but is more machinery than eight commands need. A handwritten test table
+detects drift at less cost.
+
 **Consequences and migration.** Two behaviors change; messages do not.
 
 | Command | Before | Now |
@@ -27,6 +33,8 @@ file exists. Diagnostics should not change format with argument order.
 | `bx inspect --bad --json` | 2, text | 2, JSON |
 
 Scripts that treat 4 as a missing file should expect 2 for a malformed list.
+Opening a named pipe waits for a writer; a malformed list now fails without
+waiting.
 Parse `inspect` diagnostics as JSON whenever `--json` precedes any `--`.
 Valid commands, report fields and discovery JSON are unchanged.
 `tests/cli_usage.py` compares help, discovery and behavior with a

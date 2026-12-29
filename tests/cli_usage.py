@@ -30,7 +30,7 @@ COMMANDS = {  # name: (options with their aliases, output formats)
 REPORTS = ["inspect", "freq", "stats", "schema", "validate"]
 SPELLINGS = sorted({option for options, _ in COMMANDS.values() for option in options.split()})
 
-# The syntax column of bx --help, and the notes that limit an option's scope.
+# The syntax column of bx --help, and the notes on an option's scope or need.
 HELP = """\
 bx inspect [--json] [--] [FILE]
 bx head [-n N] [--] [FILE]
@@ -55,7 +55,8 @@ bx commands --json
 bx --version
 """.splitlines()
 NOTES = {"--sample": "stats only", "--missing TOKEN": "Stats/schema/filter",
-         "--json": "not select/filter"}
+         "--json": "not select/filter", "--where EXPR": "Required",
+         "-c, --columns LIST": "Required"}
 
 # Between them, a command's rows use every spelling. Each option affects the
 # output, except that select --header needs the empty input further down.
@@ -135,6 +136,10 @@ def cases():
         args, output = NAMED[name]
         for file in ["--json", "-f"]:
             yield [name, *args, "--", file], b"", 0, output
+
+    # Required options are checked before opening the file, too.
+    yield ["filter", "missing"], b"", 2, text("filter requires --where EXPR")
+    yield ["select", "missing"], b"", 2, text("select requires --columns LIST")
 
     # --json applies to earlier usage errors too, but not from after --.
     for name in REPORTS:
