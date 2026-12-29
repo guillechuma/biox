@@ -64,6 +64,8 @@ archive. Make allocation failures repeatable in test builds: replay the
 grouped probe, then cover ranking and schema. Verify promised old results,
 cleanup and successful retry at each injected failure. Ensure test assertions
 are active. Seed long and boundary inputs, including 127/128-byte decimals.
+Check that library writes report stream errors themselves: the CLI's final
+flush check currently hides a `bx_write` that ignores them.
 No product allocator API or new runtime dependency.
 
 ## H06 — Tier 1 evidence (F06)
