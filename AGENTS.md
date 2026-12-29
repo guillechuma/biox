@@ -29,10 +29,10 @@ edit. Distinguish commitments, proposed thresholds and measured results.
 When a decision depends on evidence, use the [research protocol](docs/research/README.md).
 Stay within the requested scope. No skill authorizes extra changes.
 
-In bare Pi, choose the smallest relevant workflow:
-`/skill:design-principles` for trade-offs, `/skill:project-goals` for
-measurable acceptance, or `/skill:empirical-research` for experiments.
-These project-local skills are optional; the documents work without Pi.
+Choose the smallest relevant workflow: `design-principles` for trade-offs,
+`project-goals` for measurable acceptance, or `empirical-research` for
+experiments. Invoke with `/skill:<name>` in Pi or `/<name>` in Claude Code.
+The shared skills are optional; the documents work without either harness.
 
 ## Design constraints
 

@@ -1,0 +1,13 @@
+---
+description: Implement one approved biox hardening task in its assigned worktree
+argument-hint: "<task> <base-sha> [candidate-commit]"
+disable-model-invocation: true
+---
+You are the implementer. Arguments in order: $ARGUMENTS
+
+Follow the implementation step in docs/workflow.md for the task in
+docs/milestones/001-foundation-hardening.md. Read its audit finding.
+First verify a clean separate task branch at the supplied base SHA. Stop
+if the scope, worktree or arguments are unclear. Only a literal third
+argument of candidate-commit permits a local task commit. Otherwise leave
+the diff for inspection. Never delegate, merge, push or edit other worktrees.

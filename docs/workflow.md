@@ -3,7 +3,8 @@
 Use the smallest process that can verify the change. Handle routine edits
 and deterministic checks directly. For significant behavior, numerical,
 ownership or public contract changes, separate implementation from review.
-Pi and Rex are optional; the same handoff works between human contributors.
+Pi, Claude Code and Rex are optional. The same handoff works between human
+contributors or across different harnesses.
 
 ## From decision to integration
 
@@ -35,7 +36,27 @@ research does not authorize implementation. Prefer one writer and one
 independent reviewer over parallel edits. Worktrees isolate files and build
 products, not permissions or Git refs.
 
-## Example: H01 with bare Pi
+## Choosing a harness
+
+[AGENTS.md](../AGENTS.md) is canonical. Claude Code imports it through
+`CLAUDE.md`. The three decision skills are shared via relative directory
+symlinks from `.claude/skills/` to `.pi/skills/`. If symlinks or skills are
+unavailable, use the linked project documents directly. Keep each harness's
+role commands thin: the workflow and milestone define the task, not the
+command. Claude's role commands require explicit invocation.
+
+| Role | Pi | Claude Code |
+| --- | --- | --- |
+| Implement | `/implement` | `/biox-implement` |
+| Review | `/review` | `/biox-review` |
+
+Both columns take the same arguments below. Start a fresh session in each
+assigned worktree. Inspect the project's settings before granting trust;
+leave trust and permission decisions to the operator. Do not copy credentials
+or session files into the repository. Neither a command nor an isolated
+worktree enforces permissions.
+
+## Example: H01 with either harness
 
 From the main checkout, with a clean, approved base:
 
@@ -44,13 +65,12 @@ base=$(git rev-parse HEAD)
 git worktree add -b fix/H01-projection ../biox-H01 "$base"
 ```
 
-Start a fresh interactive Pi in that worktree. Review project resources
-before granting trust. In an existing trusted session use `/reload` after
-changing templates. Send this as the first chat message, substituting the
-full SHA (not a shell variable):
+Start the implementer there. Send the appropriate command as the first
+chat message, substituting the full SHA (not a shell variable):
 
 ```text
 /implement H01 <base-sha> candidate-commit
+/biox-implement H01 <base-sha> candidate-commit
 ```
 
 The optional `candidate-commit` permits a local task commit only. Without
@@ -64,10 +84,11 @@ git diff --stat "$base" "$candidate"
 git worktree add --detach ../biox-H01-review "$candidate"
 ```
 
-Start a separate Pi session there and send:
+Start a separate review session there and send one of:
 
 ```text
 /review H01 <base-sha> <candidate-sha>
+/biox-review H01 <base-sha> <candidate-sha>
 ```
 
 ## Optional Rex operation
@@ -81,6 +102,14 @@ rex window new H01-implementation -c "$(cd ../biox-H01 && pwd)" \
   --focus=false --json -- pi --model "$model" --thinking "$thinking" \
   --session-id "biox-H01-implement-$(uuidgen)"
 ```
+
+For Claude Code, use the same Rex options and replace the command after
+`--` with `claude --model "$model" --effort "$effort" --name H01-implementation`.
+Pick a model and effort supported by that installation. Use `claude --resume`
+for prior conversations, not for an independent reviewer. For bounded
+read-only work, `claude -p --tools Read,Grep,Glob --strict-mcp-config
+--output-format json "…"` provides a machine-readable handoff. Print mode
+skips the trust dialog: use it only in a checkout you have inspected.
 
 Keep the returned pane ID locally. Inspect the pane before sending the
 brief with `rex send --submit -b "$pane" "..."`. Only one person or agent
