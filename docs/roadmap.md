@@ -27,13 +27,13 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
-## Next: compressed input
+## Closed milestones
 
-The [compressed input milestone](milestones/002-compressed-streams.md) adds
-streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Use the
-[development workflow](workflow.md). Its
-[checkpoint assessment](audit/003-compressed-input-checkpoint.md) recommends
-closing it; the maintainer has not decided yet.
+The [compressed input milestone](milestones/002-compressed-streams.md) added
+streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Its
+[checkpoint](audit/003-compressed-input-checkpoint.md) requires a run on a
+physical x86-64 host before a release. No next milestone is chosen; plan it with
+the [development workflow](workflow.md).
 
 Foundation hardening is closed. The [independent audit](audit/001-foundation.md)
 assessed `c92a6bb`; the [milestone](milestones/001-foundation-hardening.md) set

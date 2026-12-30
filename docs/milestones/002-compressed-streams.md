@@ -3,8 +3,9 @@
 Read gzip and BGZF from the library and `bx`. Builds on the closed
 [foundation checkpoint](../audit/002-foundation-reassessment.md) and its
 conditions for new features. Use the [workflow](../workflow.md) for
-individual assignments. This is a plan, not a live ticket board. C1 and C2
-precede any product code.
+individual assignments. **Closed 2026-12-31:** the
+[checkpoint](../audit/003-compressed-input-checkpoint.md) has the results and
+what a release still needs.
 
 **Outcome.** The library and all eight file commands read gzip and BGZF
 from files or non-seekable streams in one serial pass, and report every

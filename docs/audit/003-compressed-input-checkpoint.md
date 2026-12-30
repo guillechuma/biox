@@ -3,18 +3,21 @@
 **Revision:** `eb4dd2bccc9b470dae79ab6b66ddc4c8fd4d4ee6`, except the runs of the
 N01 fix. Where noted, compared with
 `d656511f2b9182620383bf6659b20137e3358f80`, from before the milestone.
-Assessed 2026-12-30 for [C5](../milestones/002-compressed-streams.md#c5--checkpoint).
+Assessed 2026-12-30 and 31 for [C5](../milestones/002-compressed-streams.md#c5--checkpoint).
 
-**Recommendation: close the milestone.** The acceptance checks for C3 and C4
+**Recommendation: close the milestone.** The maintainer approved closing it on
+2026-12-30, if the final review passed. It did. The acceptance checks for C3 and C4
 hold where they were measured, with one exception: `bx` starts about 0.02 ms
 slower on macOS, a cost that the maintainer accepted. No new product defect was
-found. The only test failure that emulation does not explain (N01) is fixed.
+found. The only test failure that emulation does not explain (N01) is fixed, but
+the fix has not been run against real zlib-ng.
 Native x86-64 is unmeasured.
 
 **The rule for reopening libdeflate and threads fired.** On B BGZF, `stats`
 took 1.83× the wall time of the bgzip pipeline; ADR 014 had accepted 1.80×. I
 recommend deferring them anyway, for [the reasons below](#does-this-change-adr-014).
-The maintainer decides on both.
+The maintainer asked for the reasons and has not asked to reopen it, so both
+stay deferred for now.
 
 | When | Condition |
 | --- | --- |
@@ -94,7 +97,8 @@ memory thread, with no biox code in the trace. The documented command passes.
 `tests/alloc.c` expected classic zlib's two allocations, 39,928 bytes.
 zlib-ng, which Fedora 45 ships as its zlib, makes one of 42,112. The library
 was not at fault: with the counts changed in a scratch copy, every later suite
-passed up to (a), and the unchanged fuzz targets passed.
+of `make test` passed up to (a) with GCC, and the unchanged fuzz targets passed.
+Of the later sanitized suites, only `tests/cli_gzip.py` was run, without (a).
 
 `694b9780373af506f259acaabc32136a79256a84` fixes the test. It inflates the same
 data directly to count zlib's allocations, and expects those plus the decoder's
@@ -319,8 +323,8 @@ Other plain scans, and all on macOS, stayed within 0.02 MiB.
 "Suites" are `make test` and `make sanitize`, with 2,285 gzip cases. They passed
 on macOS and Linux ARM64. On emulated x86-64 with classic zlib, everything up to
 the closed-stdin check (a) passed; the rest ran only in a scratch copy, and not
-with Clang 14. With zlib-ng the suites stopped at N01, so later ones ran only
-in scratch copies. The C4 review ran before this checkpoint; only
+with Clang 14. With zlib-ng the suites stopped at N01. Later ones ran only
+in scratch copies, and most of the sanitized ones not at all (N01). The C4 review ran before this checkpoint; only
 a test and documentation changed since.
 
 | Check | Verdict | Evidence and scope |
@@ -354,7 +358,8 @@ the ADR's figures come from. On Linux the cost against bgzip is clearly higher:
 up to 2.09× the wall time and 1.44× the CPU.
 
 **Recommendation: keep libdeflate and threads deferred all the same.** This
-sets the rule's consequence aside, so it is for the maintainer to decide.
+sets the rule's consequence aside, so it is for the maintainer to decide. It
+stands for now and can be reopened at any time.
 
 - The macOS excess is small.
 - The ADR's trigger is a real workload limited by decoding. This is synthetic
@@ -379,14 +384,19 @@ Minutes. Waiting for the maintainer is not included.
 | C3 | 19 + 7 | 10 + 25 | 61 | 2 | 3 | 0 |
 | C4 | 86 | 22 | 108 | 1 | 1 | 0 |
 | **C0–C4** | **137** | **60** | **197** | **6** | **4** | **0** |
-| C5 | *coordinator to fill in* | | | | | |
+| C5 | 95 + 12 | 10 + 9 | 126 | 1 | 2 | 0 |
+| **All** | **244** | **79** | **323** | **7** | **6** | **0** |
 
 - C1's approval followed one round of maintainer questions. Its check includes
   one coordinator correction. C2 was drafted in under a minute; the rest was
   acceptance.
 - C3's approvals were for the follow-up and the merge, which also started C4.
   C4's merge approval also started C5.
-- Two reviews found test gaps, not wrong behavior: C3's first the held output
+- C5's approval covered the corrections, their review, the merge and closing. The
+  decisions were to accept the startup cost and not to rerun Fedora. The
+  coordinator's own checks and closing edits in C3–C5 were not timed.
+- C5's first review asked for changes to this report, not to `bx`.
+- Two earlier reviews found test gaps, not wrong behavior: C3's first the held output
   gap, its second the limit on a plain member after a BGZF block.
 
 ## Unmeasured
