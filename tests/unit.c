@@ -341,6 +341,79 @@ static bx_slice literal(const char *s)
     return (bx_slice){(const uint8_t *)s, strlen(s)};
 }
 
+/* Run both functions over text in n-byte chunks. A failure must keep the
+   previous result, and a second call after a failed read must report the same. */
+static void check_error_line(const char *text, size_t len, size_t n, bx_status end,
+                             bx_selection selection, size_t limit,
+                             const bx_status expected[2], uint64_t line)
+{
+    for (int numeric = 0; numeric < 2; ++numeric) {
+        uint8_t scratch[8];
+        test_source source = {{(const uint8_t *)text, len}, n, end};
+        bx_reader reader = {.scratch = scratch, .capacity = n,
+                            .source = test_source_next, .context = &source};
+        bx_lines rows = bx_lines_init(&reader, limit);
+        for (int again = 0; again < 2; ++again) {
+            bx_freq freq = {.total = 42};
+            bx_moments moments = {.count = 42};
+            uint64_t found = 99;
+            bx_status status = numeric ?
+                bx_numeric_read(&rows, selection, (bx_slice){0}, &moments, &found) :
+                bx_freq_read(&rows, selection, &freq, &found);
+            assert(status == expected[numeric]);
+            assert(found == (status == BX_OK ? 0 : line));
+            if (status != BX_OK)
+                assert(freq.total == 42 && !freq.entries && moments.count == 42);
+            bx_freq_free(&freq);
+            if (line) /* the next call starts at another line */
+                break;
+        }
+        bx_lines_free(&rows);
+    }
+}
+
+static void error_lines(void)
+{
+    bx_selection selection = {.column = 1, .delimiter = ','};
+    /* No line is at fault when the reader fails, wherever that happens. */
+    static const char rows[] = "x,0\nx,1\nx,2\n";
+    for (int end = BX_INVALID; end <= BX_CORRUPT; ++end) {
+        const bx_status expected[] = {(bx_status)end, (bx_status)end};
+        for (size_t len = 0; len < sizeof rows; ++len)
+            for (size_t n = 1; n <= 8; ++n)
+                for (selection.header = 0; selection.header < 2; ++selection.header)
+                    check_error_line(rows, len, n, (bx_status)end, selection, 4, expected, 0);
+    }
+
+    /* The other errors keep their line, terminated or not. */
+    static const struct {
+        const char *text;
+        size_t limit;
+        bx_status expected[2]; /* frequencies, numeric */
+        uint64_t line;
+    } cases[] = {
+        {"x\nx,1\n", 64, {BX_NOT_FOUND, BX_NOT_FOUND}, 1},
+        {"x,0\nx,1\nx\n", 64, {BX_NOT_FOUND, BX_NOT_FOUND}, 3},
+        {"x,0\nx,1\nx", 64, {BX_NOT_FOUND, BX_NOT_FOUND}, 3},
+        {"x,0\nx,1\nx,?\nx,2\n", 64, {BX_OK, BX_INVALID}, 3},
+        {"x,0\nx,1\nx,?", 64, {BX_OK, BX_INVALID}, 3},
+        {"x,0\nx,1e400\n", 64, {BX_OK, BX_RANGE}, 2},
+        {"x,0\nx,1e400", 64, {BX_OK, BX_RANGE}, 2},
+        {"x,0\nx,1e308\nx,1e308\n", 64, {BX_OK, BX_OVERFLOW}, 3},
+        {"x,0\nx,1e308\nx,1e308", 64, {BX_OK, BX_OVERFLOW}, 3},
+        {"x,0,\nx,1\n", 4, {BX_LIMIT, BX_LIMIT}, 1},
+        {"x,0\nx,1\nx,22\nx,3\n", 4, {BX_LIMIT, BX_LIMIT}, 3},
+        {"x,0\nx,1\nx,222", 4, {BX_LIMIT, BX_LIMIT}, 3},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i)
+        for (size_t n = 1; n <= 8; ++n)
+            for (selection.header = 0; selection.header < 2; ++selection.header)
+                /* A skipped header has no column that could be missing. */
+                if (!selection.header || cases[i].line > 1 || cases[i].expected[0] == BX_LIMIT)
+                    check_error_line(cases[i].text, strlen(cases[i].text), n, BX_EOF, selection,
+                                     cases[i].limit, cases[i].expected, cases[i].line);
+}
+
 /* The CLI's final flush check would hide library writes that ignore errors. */
 static void write_errors(void)
 {
@@ -823,6 +896,7 @@ int main(void)
     decimals();
     moments();
     frequencies();
+    error_lines();
     maps();
     vectors();
     fields();

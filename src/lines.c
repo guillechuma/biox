@@ -77,6 +77,15 @@ bx_status bx_selected_next(bx_lines *lines, bx_selection selection,
     return BX_OK;
 }
 
+uint64_t bx_selected_error_line(const bx_lines *lines, bx_status status, uint64_t number)
+{
+    /* The iterator is already at BX_EOF while an unterminated last line is
+       used. Only its own cap leaves input pending, not a reader's BX_LIMIT. */
+    int read = lines->status == BX_OK || lines->status == BX_EOF;
+    int too_long = lines->status == BX_LIMIT && lines->pending.len;
+    return status != BX_NOMEM && (read || too_long) ? number : 0;
+}
+
 bx_slice bx_line_content(bx_slice line)
 {
     if (line.len && line.data[line.len - 1] == '\n') {

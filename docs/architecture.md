@@ -66,8 +66,9 @@ checks. Statuses repeat because the decoder and source store them.
 
 **CLI.** `bx --gzip` gives the source the descriptor of the stream it has just
 opened, or of stdin, before anything reads from that stream. Both compressed
-statuses are reported in one place, ahead of row diagnostics: a failed read is
-not an error in a row, even where an operation has set a line number.
+statuses are reported in one place, ahead of row diagnostics. A failed read is
+not an error in a row, but the diagnostic for `filter` would take its
+`BX_INVALID` for a bad number.
 
 **Memory.** The decoder allocates its own state and whatever zlib needs, and
 reuses both for every member. Classic zlib allocates its state and a 32 KiB

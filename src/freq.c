@@ -53,7 +53,7 @@ bx_status bx_freq_read(bx_lines *lines, bx_freq_options options,
     if (status == BX_EOF)
         status = rank_entries(&freq);
     else
-        *error_line = number;
+        *error_line = bx_selected_error_line(lines, status, number);
     if (status != BX_OK) {
         bx_freq_free(&freq);
         return status;

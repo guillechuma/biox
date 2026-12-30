@@ -330,7 +330,7 @@ int main(int argc, char **argv)
         bx_groups_free(&groups);
         return io_error("close input", source, saved, json);
     }
-    /* Before the row diagnostics: some scans set a line even if reading failed. */
+    /* Before the row diagnostics: filter reports any BX_INVALID as a bad number. */
     if (input_status == BX_TRUNCATED || input_status == BX_CORRUPT)
         return gzip_error(input_status, source, json);
     if (gzip && input_status == BX_INVALID)

@@ -127,7 +127,7 @@ bx_status bx_numeric_read(bx_lines *lines, bx_selection selection, bx_slice miss
     int saved = errno;
     freelocale(locale);
     if (status != BX_EOF) {
-        *error_line = number;
+        *error_line = bx_selected_error_line(lines, status, number);
         errno = saved;
         return status;
     }

@@ -120,6 +120,7 @@ No product code changed, so the matrix above and fuzzing were not repeated.
 `error_line` when a read fails, although `biox.h` says it is zero for errors
 that do not concern a row. It predates this milestone. `bx` does not print that
 line for compressed input errors.
+*Later note (2026-12-31): fixed after this assessment, outside the milestone.*
 
 ## Performance
 

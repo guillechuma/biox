@@ -182,8 +182,10 @@ static bx_status groups(bx_table *table, results *r)
 
 static bx_status frequency(bx_table *table, results *r)
 {
-    uint64_t line;
-    return bx_freq_read(table->lines, value_column, &r->freq, &line);
+    uint64_t line = 99;
+    bx_status status = bx_freq_read(table->lines, value_column, &r->freq, &line);
+    assert(!line); /* an allocation failure is not the fault of a line */
+    return status;
 }
 
 static bx_status schema(bx_table *table, results *r)
@@ -193,8 +195,10 @@ static bx_status schema(bx_table *table, results *r)
 
 static bx_status numeric(bx_table *table, results *r)
 {
-    uint64_t line;
-    return bx_numeric_read(table->lines, value_column, (bx_slice){0}, &r->moments, &line);
+    uint64_t line = 99;
+    bx_status status = bx_numeric_read(table->lines, value_column, (bx_slice){0}, &r->moments, &line);
+    assert(!line); /* an allocation failure is not the fault of a line */
+    return status;
 }
 
 static bx_status filter(bx_table *table, results *r)
