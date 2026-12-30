@@ -1,10 +1,9 @@
 /* Fail every allocation of each scan, standalone decimal conversion, CLI
    column list, gzip source and bx --gzip command in turn (G08), and every read
-   of the last two. The
-   Makefile compiles their sources for this test with the allocator, locale,
-   read(2) and inflateInit2_ calls renamed to the wrappers below. zlib
-   allocates through the library, so its allocations fail too. Those inside
-   libc are not counted. */
+   of the last two. The Makefile compiles their sources for this test with the
+   allocator, locale, read(2) and inflateInit2_ calls renamed to the wrappers
+   below. zlib allocates through the library, so its allocations fail too.
+   Those inside libc are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -14,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -555,11 +555,20 @@ static void inject_cli(const char *path, off_t size)
     printf("bx --gzip: %zu allocation failures\n", failures);
 }
 
+static char path[] = "/tmp/biox-alloc-XXXXXX";
+
+/* A failed assertion aborts, which skips the normal cleanup. */
+static void remove_file(int signal_number)
+{
+    (void)signal_number;
+    unlink(path);
+}
+
 static void check_cli(void)
 {
-    char path[] = "/tmp/biox-alloc-XXXXXX";
     int fd = mkstemp(path);
     assert(fd >= 0);
+    assert(signal(SIGABRT, remove_file) != SIG_ERR);
     gzFile gz = gzdopen(fd, "wb");
     assert(gz && gzputs(gz, "k\tn\na\t1\nb\t2.5\n") > 0 && gzclose(gz) == Z_OK);
     FILE *f = fopen(path, "rb");
@@ -568,6 +577,7 @@ static void check_cli(void)
     assert(size > 0 && !fclose(f));
     inject_cli(path, size);
     assert(!unlink(path));
+    assert(signal(SIGABRT, SIG_DFL) != SIG_ERR);
 }
 
 int main(void)

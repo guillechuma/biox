@@ -75,6 +75,10 @@ bytes are read exactly as today, so `bx inspect x.gz` still counts
 compressed bytes. Both new statuses exit 3, as text or JSON. Reports print
 nothing on failure; `head`, `select` and `filter` may have written rows.
 
+If the zlib that `bx` runs with does not match the `zlib.h` it was built with,
+it exits 1 with its own message, not 3: the input is not at fault (maintainer
+decision, 2026-12-30).
+
 ## Why
 
 - **Errors.** With `gzip -dc | bx`, a cut member or bad checksum needs

@@ -49,13 +49,17 @@ bx: x.gz: corrupt compressed input
 ```
 
 - Input that is empty, stops early or is BGZF without its final marker is
-  truncated. Any other damage, input that is not gzip, and extra bytes after
-  the end are corrupt. Plain gzip cut exactly between members is a valid
-  file, so that cut goes unnoticed.
+  truncated. So are extra bytes after the end that begin another gzip header
+  and then stop. Any other damage, any other extra bytes and input that is not
+  gzip are corrupt. Plain gzip cut exactly between members is a valid file, so
+  that cut goes unnoticed.
 - Reports print nothing on failure. `head`, `select` and `filter` may already
   have written rows, because a checksum follows the data that it covers. For
   the same reason, a bad row can be reported before a later checksum error.
 - `head` does not check input past the point where it stops.
+- `head --gzip` reads ahead, so a program that shares its stdin does not
+  continue right after the lines shown. Without `--gzip` it does if stdin is a
+  regular file, but not if it is a pipe.
 - `bx` has no limit on line length, and a 64 KiB file can hold one 64 MiB
   line. Every command but `inspect` and `head` must hold a whole line in memory.
   Limit the memory of the process for untrusted input, or cap lines
