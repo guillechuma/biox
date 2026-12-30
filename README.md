@@ -1,10 +1,10 @@
 # biox
 
-C17 building blocks for bioinformatics data tools. `bx` is a small CLI built on the public API in [`include/biox.h`](include/biox.h). This first version handles raw byte streams and plain tables, not biological formats. The library can also [read gzip and BGZF](#read-gzip-and-bgzf). `bx` cannot yet: it has no `--gzip` flag, and `bx inspect x.gz` counts the compressed bytes.
+C17 building blocks for bioinformatics data tools. `bx` is a small CLI built on the public API in [`include/biox.h`](include/biox.h). This first version handles raw byte streams and plain tables, not biological formats. Both read gzip and BGZF, but only on request: [pass `--gzip`](#read-compressed-input) to `bx`, or use a [gzip reader](#read-gzip-and-bgzf) in C.
 
 ## Build and try
 
-On macOS or Linux, use Make, a C17 compiler and zlib 1.2.11 or later with its header (in the macOS SDK; `zlib1g-dev` on Debian and Ubuntu). The build uses system libc and libm; numeric parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux). The checkout directory can have any name.
+On macOS or Linux, use Make, a C17 compiler and zlib 1.2.11 or later with its header (in the macOS SDK; `zlib1g-dev` on Debian and Ubuntu). `bx` links zlib; C programs need it only to read gzip. The build uses system libc and libm; numeric parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux). The checkout directory can have any name.
 
 ```sh
 make
@@ -26,6 +26,40 @@ if the file is missing. An unknown column name or out-of-range position can
 only be found in the data and exits 3. Library failures (1) and later read
 failures (4) have no fixed place in this order; see
 [ADR 013](docs/decisions/013-cli-usage-precedence.md).
+
+## Read compressed input
+
+**Pass `--gzip` for gzip or BGZF input.** Every file command accepts it, for
+a file or stdin:
+
+```sh
+./bx stats --gzip samples.tsv.gz --header -c expression
+./bx head --gzip -n 3 < samples.tsv.gz
+```
+
+`bx` never detects compression. Without the flag it reads the compressed
+bytes as they are, often with no error: `bx inspect x.gz` then counts the
+bytes and LF bytes of the compressed file.
+
+With the flag, damaged or incomplete input exits 3. There is no line number:
+
+```text
+bx: x.gz: truncated compressed input
+bx: x.gz: corrupt compressed input
+```
+
+- Input that is empty, stops early or is BGZF without its final marker is
+  truncated. Any other damage, input that is not gzip, and extra bytes after
+  the end are corrupt. Plain gzip cut exactly between members is a valid
+  file, so that cut goes unnoticed.
+- Reports print nothing on failure. `head`, `select` and `filter` may already
+  have written rows, because a checksum follows the data that it covers. For
+  the same reason, a bad row can be reported before a later checksum error.
+- `head` does not check input past the point where it stops.
+- `bx` has no limit on line length, and a 64 KiB file can hold one 64 MiB
+  line. Every command but `inspect` and `head` must hold a whole line in memory.
+  Limit the memory of the process for untrusted input, or cap lines
+  [in C](#read-gzip-and-bgzf).
 
 ## Validate tables and select columns
 

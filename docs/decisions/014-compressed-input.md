@@ -1,8 +1,8 @@
 # ADR 014 — Decode gzip and BGZF in the library
 
 **Status:** Accepted for 0.x ([C2](../milestones/002-compressed-streams.md),
-[study](../research/003-compressed-input.md)). The library part is
-implemented; `bx` does not accept `--gzip` yet.
+[study](../research/003-compressed-input.md)). Implemented in the library
+and in `bx --gzip`.
 
 **Decision.** Decode gzip and BGZF in-process, serially, with system zlib,
 and only when the caller asks. Any detectable corruption or truncation is an
@@ -108,8 +108,7 @@ nothing on failure; `head`, `select` and `filter` may have written rows.
 
 ## Consequences and migration
 
-- Building biox needs zlib 1.2.11 or later with its header. `bx` links it
-  from C4, when it first uses it, not yet.
+- Building biox needs zlib 1.2.11 or later with its header. `bx` links it.
   C programs need `-lz` only if they use gzip. This was measured with the
   static archive on macOS; C3 tests it on every platform it builds on.
 - `bx_reader` grows. Recompile callers and create readers with

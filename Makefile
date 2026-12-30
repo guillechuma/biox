@@ -11,13 +11,12 @@ COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN) $(FPFLAGS)
 SAN = -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 LIB = build/libbiox.a
 LDLIBS += -lm
-# Only for programs that read gzip. bx and build/consumer must link without it.
+# Only for programs that read gzip, such as bx. build/consumer must link without it.
 ZLIB = -lz
 SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c src/gzip.c src/gzip_source.c
 OBJ = $(SRC:src/%.c=build/%.o)
-# Objects whose allocations tests/alloc.c can fail: the library and the CLI's
-# column lists, which need the report code to link.
-ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli_table.o build/alloc-cli_report.o
+# Objects whose allocations tests/alloc.c can fail: the library and the CLI.
+ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli.o build/alloc-cli_table.o build/alloc-cli_report.o
 # Fortified headers would define read as an inline function. zlib's inflateInit2
 # is a macro that calls inflateInit2_ with the version of zlib.h.
 RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read inflateInit2_,-D$(f)=test_$(f))
@@ -42,7 +41,7 @@ build/cli.o build/cli_report.o: src/cli_report.h
 build/cli.o build/cli_table.o: src/cli_table.h
 
 bx: build/cli.o build/cli_table.o build/cli_report.o $(LIB)
-	$(CC) $(CFLAGS) $(FPFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CFLAGS) $(FPFLAGS) $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/unit: tests/unit.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -55,6 +54,8 @@ build/alloc-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
 
 build/alloc-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
 	$(COMPILE) $(SAN) $(RENAME) -c $< -o $@
+
+build/alloc-cli.o build/alloc-san-cli.o: RENAME += -Dmain=bx_cli_main
 
 build/alloc: tests/alloc.c $(ALLOC_OBJ)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
@@ -75,7 +76,7 @@ build/accuracy: tests/accuracy.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
-	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer build/gzip build/gzip-consumer
 	./build/unit
@@ -85,6 +86,7 @@ test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/c
 	python3 tests/accuracy.py ./build/accuracy
 	python3 tests/cli.py ./bx ./build/cli-fenv ./build/consumer
 	python3 tests/cli_usage.py ./bx
+	python3 tests/cli_gzip.py ./bx
 
 sanitize: build/alloc-san | build
 	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
@@ -102,6 +104,7 @@ sanitize: build/alloc-san | build
 	$(COMPILE) $(SAN) tests/consumer.c $(SRC) $(LDLIBS) $(ZLIB) -o build/consumer-san
 	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san ./build/consumer-san
 	python3 tests/cli_usage.py ./build/bx-san
+	python3 tests/cli_gzip.py ./build/bx-san
 
 build/lines-bench: bench/lines.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@

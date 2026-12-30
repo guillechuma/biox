@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* fileno */
+#endif
 #include "biox.h"
 #include "cli_report.h"
 #include "cli_table.h"
@@ -30,9 +33,13 @@ static void usage(FILE *out)
           "      -d, --delimiter BYTE          Default tab; no CSV quoting\n"
           "      --header                      First line is a header (implied by named select)\n"
           "      --json                        Reports only, not select/filter\n"
+          "  Any command above:\n"
+          "      --gzip                        Decompress gzip or BGZF input; never detected\n"
           "  bx commands --json                List supported operations\n"
           "  bx --version\n"
-          "Omit FILE or use - for stdin. Lines end at LF or EOF.\n", out);
+          "Omit FILE or use - for stdin. Lines end at LF or EOF.\n"
+          "Without --gzip, compressed files are read as they are: results describe\n"
+          "the compressed bytes.\n", out);
 }
 
 static int fail(int code, const char *message, int json)
@@ -55,6 +62,15 @@ static int io_error(const char *operation, const char *path, int err, int json)
         fprintf(stderr, "bx: cannot %s (%s): %s\n", operation, path,
                 err ? strerror(err) : "I/O error");
     return 4;
+}
+
+/* Compressed input that ended early or is damaged. The decoder knows no line. */
+static int gzip_error(bx_status status, const char *source, int json)
+{
+    if (json)
+        return fail(3, bx_status_string(status), json);
+    fprintf(stderr, "bx: %s: %s\n", source, bx_status_string(status));
+    return 3;
 }
 
 static void report(const bx_stats *stats, int json)
@@ -87,20 +103,21 @@ int main(int argc, char **argv)
     }
     if (argc == 3 && !strcmp(argv[1], "commands") && !strcmp(argv[2], "--json")) {
         puts("{\"schema_version\":1,\"commands\":["
-             "{\"name\":\"inspect\",\"options\":[\"--json\"],\"output\":[\"text\",\"json\"]},"
+             "{\"name\":\"inspect\",\"options\":[\"--json\",\"--gzip\"],\"output\":[\"text\",\"json\"]},"
              "{\"name\":\"freq\",\"options\":[\"-c\",\"--column\",\"-d\",\"--delimiter\","
-             "\"--header\",\"--json\"],\"output\":[\"text\",\"json\"]},"
+             "\"--header\",\"--json\",\"--gzip\"],\"output\":[\"text\",\"json\"]},"
              "{\"name\":\"stats\",\"options\":[\"-c\",\"--column\",\"-d\",\"--delimiter\","
-             "\"--header\",\"--group-by\",\"--missing\",\"--sample\",\"--json\"],\"output\":[\"text\",\"json\"]},"
+             "\"--header\",\"--group-by\",\"--missing\",\"--sample\",\"--json\",\"--gzip\"],"
+             "\"output\":[\"text\",\"json\"]},"
              "{\"name\":\"filter\",\"options\":[\"--where\",\"-d\",\"--delimiter\","
-             "\"--header\",\"--missing\"],\"output\":[\"bytes\"]},"
+             "\"--header\",\"--missing\",\"--gzip\"],\"output\":[\"bytes\"]},"
              "{\"name\":\"select\",\"options\":[\"-c\",\"--columns\",\"-d\",\"--delimiter\","
-             "\"--header\"],\"output\":[\"bytes\"]},"
+             "\"--header\",\"--gzip\"],\"output\":[\"bytes\"]},"
              "{\"name\":\"schema\",\"options\":[\"-d\",\"--delimiter\",\"--header\","
-             "\"--missing\",\"--json\"],\"output\":[\"text\",\"json\"]},"
+             "\"--missing\",\"--json\",\"--gzip\"],\"output\":[\"text\",\"json\"]},"
              "{\"name\":\"validate\",\"options\":[\"-d\",\"--delimiter\",\"--header\","
-             "\"--json\"],\"output\":[\"text\",\"json\"]},"
-             "{\"name\":\"head\",\"options\":[\"-n\"],\"output\":[\"bytes\"]}]}");
+             "\"--json\",\"--gzip\"],\"output\":[\"text\",\"json\"]},"
+             "{\"name\":\"head\",\"options\":[\"-n\",\"--gzip\"],\"output\":[\"bytes\"]}]}");
         return finish(1);
     }
 
@@ -122,7 +139,7 @@ int main(int argc, char **argv)
         return fail(2, "unknown command; see bx --help", 0);
 
     const char *path = NULL;
-    int options = 1, json = 0;
+    int options = 1, json = 0, gzip = 0;
     int sample = 0, grouped = 0;
     bx_column_ref group = {0};
     bx_slice missing = {(const uint8_t *)"NA", 2};
@@ -142,6 +159,8 @@ int main(int argc, char **argv)
             return finish(0);
         } else if (options && reports && !strcmp(arg, "--json")) {
             continue;
+        } else if (options && !strcmp(arg, "--gzip")) {
+            gzip = 1;
         } else if (options && numeric && !strcmp(arg, "--sample")) {
             sample = 1;
         } else if (options && filter && !strcmp(arg, "--where")) {
@@ -242,14 +261,17 @@ int main(int argc, char **argv)
         return io_error("open input", path, open_errno, json);
     }
     const char *source = in == stdin ? "stdin" : path;
+    uint8_t scratch[65536], compressed[65536];
+    /* Nothing has read from the stream, so its descriptor is at the start. */
+    bx_gzip_source decoder = bx_gzip_source_init(fileno(in), compressed, sizeof compressed);
+    bx_reader reader = gzip ? bx_gzip_reader(&decoder, scratch, sizeof scratch)
+                            : bx_reader_init(in, scratch, sizeof scratch);
     errno = 0;
-    uint8_t scratch[65536];
-    bx_reader reader = bx_reader_init(in, scratch, sizeof scratch);
     bx_stats stats;
     bx_freq counts = {0};
     bx_schema schema = {0};
     uint64_t error_line = 0;
-    bx_status status;
+    bx_status status, input_status; /* the second excludes errors in rows */
     int saved;
     bx_moments moments = {0};
     bx_groups groups = {0};
@@ -291,12 +313,16 @@ int main(int argc, char **argv)
         if (!grouped && name && error_line && error_line < UINT64_MAX)
             ++error_line;
         saved = errno;
+        input_status = rows.status;
         bx_lines_free(&rows);
         cli_columns_free(&projection);
     } else {
-        status = inspect ? bx_inspect(&reader, &stats) : bx_head(in, stdout, lines);
+        status = inspect ? bx_inspect(&reader, &stats) :
+                 gzip ? bx_reader_head(&reader, stdout, lines) : bx_head(in, stdout, lines);
         saved = errno;
+        input_status = status;
     }
+    bx_gzip_source_free(&decoder);
     if (in != stdin && fclose(in) && status == BX_OK) {
         saved = errno;
         bx_freq_free(&counts);
@@ -304,6 +330,11 @@ int main(int argc, char **argv)
         bx_groups_free(&groups);
         return io_error("close input", source, saved, json);
     }
+    /* Before the row diagnostics: some scans set a line even if reading failed. */
+    if (input_status == BX_TRUNCATED || input_status == BX_CORRUPT)
+        return gzip_error(input_status, source, json);
+    if (gzip && input_status == BX_INVALID)
+        return fail(1, "zlib does not match the version bx was built with", json);
     if (filter && (status == BX_INVALID || status == BX_OVERFLOW || status == BX_RANGE)) {
         const char *reason = status == BX_INVALID ?
             (predicate.rhs.type == BX_TYPE_BOOL ? "expected true or false" : "invalid number") :

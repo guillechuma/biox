@@ -64,6 +64,11 @@ reads only when that yields nothing. `read(2)` returns what a pipe holds;
 error. That makes results independent of buffer sizes, which `fuzz_gzip.c`
 checks. Statuses repeat because the decoder and source store them.
 
+**CLI.** `bx --gzip` gives the source the descriptor of the stream it has just
+opened, or of stdin, before anything reads from that stream. Both compressed
+statuses are reported in one place, ahead of row diagnostics: a failed read is
+not an error in a row, even where an operation has set a line number.
+
 **Memory.** The decoder makes three allocations: its own state, zlib's state
 and zlib's 32 KiB window. They total 40,104 bytes on the 64-bit systems
 tested and are reused for every member.

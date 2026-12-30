@@ -1,5 +1,6 @@
 /* Fail every allocation of each scan, standalone decimal conversion, CLI
-   column list and gzip source in turn (G08), and every read of the last. The
+   column list, gzip source and bx --gzip command in turn (G08), and every read
+   of the last two. The
    Makefile compiles their sources for this test with the allocator, locale,
    read(2) and inflateInit2_ calls renamed to the wrappers below. zlib
    allocates through the library, so its allocations fail too. Those inside
@@ -11,6 +12,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <stdlib.h>
 #include <string.h>
@@ -451,6 +453,123 @@ static void check_version(void)
     puts("gzip: zlib version mismatch reported");
 }
 
+int bx_cli_main(int argc, char **argv); /* main in src/cli.c */
+
+static const char *const commands[][8] = {
+    {"inspect"}, {"head"}, {"freq"}, {"freq", "--header", "-c", "k"},
+    {"stats", "--header", "-c", "2"}, {"stats", "--header", "-c", "n"},
+    {"stats", "--header", "-c", "n", "--group-by", "k"},
+    {"filter", "--header", "--where", "n >= 1"}, {"select", "-c", "n,1"},
+    {"schema", "--header"}, {"validate", "--header"}
+};
+
+static void capture(FILE *f, char text[512])
+{
+    rewind(f);
+    text[fread(text, 1, 511, f)] = '\0';
+    assert(feof(f) && !ferror(f) && !fclose(f));
+}
+
+/* Run one command in this process. Whatever its result, it must release all
+   memory and descriptors except standard input. */
+static int run_cli(const char *const command[8], const char *path, int from_stdin,
+                   char out[512], char err[512])
+{
+    char *argv[11] = {(char *)(uintptr_t)"bx"};
+    int argc = 1;
+    while (argc <= 8 && command[argc - 1]) {
+        argv[argc] = (char *)(uintptr_t)command[argc - 1];
+        ++argc;
+    }
+    argv[argc++] = (char *)(uintptr_t)"--gzip";
+    argv[argc++] = (char *)(uintptr_t)(from_stdin ? "-" : path);
+
+    FILE *files[] = {fopen(path, "rb"), tmpfile(), tmpfile()};
+    int saved[3];
+    fflush(stdout);
+    for (int fd = 0; fd < 3; ++fd) {
+        assert(files[fd]);
+        saved[fd] = dup(fd);
+        assert(saved[fd] >= 0 && dup2(fileno(files[fd]), fd) == fd);
+    }
+    int unused = dup(0);
+    assert(!close(unused));
+    calls = reads = 0;
+    int code = bx_cli_main(argc, argv);
+    fflush(stdout);
+    int input = fcntl(0, F_GETFD), next = dup(1);
+    for (int fd = 0; fd < 3; ++fd)
+        assert(dup2(saved[fd], fd) == fd && !close(saved[fd]));
+    assert(!close(next));
+    assert(input != -1 && next == unused && !live);
+    assert(!fclose(files[0]));
+    capture(files[1], out);
+    capture(files[2], err);
+    return code;
+}
+
+static void inject_cli(const char *path, off_t size)
+{
+    char out[512], err[512], expected[512], message[512];
+    size_t failures = 0;
+    for (size_t i = 0; i < 2 * sizeof commands / sizeof *commands; ++i) {
+        const char *const *command = commands[i / 2];
+        int from_stdin = i % 2;
+        const char *source = from_stdin ? "stdin" : path;
+        int partial = !strcmp(command[0], "head") || !strcmp(command[0], "filter") ||
+                      !strcmp(command[0], "select");
+        assert(run_cli(command, path, from_stdin, expected, err) == 0 && *expected && !*err);
+        const size_t points = calls, total = reads;
+        assert(points >= 3 && total == 2);
+        for (size_t n = 1; n <= points; ++n) {
+            fail_at = n;
+            assert(run_cli(command, path, from_stdin, out, err) == 1 && calls >= n);
+            fail_at = 0;
+            assert(!strcmp(err, "bx: out of memory\n") && (partial || !*out));
+        }
+        failures += points;
+        snprintf(message, sizeof message, "bx: cannot read input (%s): %s\n", source, strerror(EIO));
+        for (size_t n = 1; n <= total; ++n) {
+            bad_read = n;
+            bad_reads = 1;
+            read_error = EIO;
+            assert(run_cli(command, path, from_stdin, out, err) == 4);
+            assert(!strcmp(err, message) && (partial || !*out));
+            read_error = EINTR;
+            assert(run_cli(command, path, from_stdin, out, err) == 0);
+            assert(!strcmp(out, expected) && !*err);
+        }
+        bad_read = 0;
+        /* Not a bad row, although it is BX_INVALID. */
+        other_zlib = 1;
+        assert(run_cli(command, path, from_stdin, out, err) == 1 && !*out);
+        assert(!strcmp(err, "bx: zlib does not match the version bx was built with\n"));
+        other_zlib = 0;
+
+        assert(!truncate(path, size - 1));
+        assert(run_cli(command, path, from_stdin, out, err) == 3 && (partial || !*out));
+        snprintf(message, sizeof message, "bx: %s: truncated compressed input\n", source);
+        assert(!strcmp(err, message));
+        assert(!truncate(path, size)); /* restores the last byte, which is zero */
+    }
+    printf("bx --gzip: %zu allocation failures\n", failures);
+}
+
+static void check_cli(void)
+{
+    char path[] = "/tmp/biox-alloc-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    gzFile gz = gzdopen(fd, "wb");
+    assert(gz && gzputs(gz, "k\tn\na\t1\nb\t2.5\n") > 0 && gzclose(gz) == Z_OK);
+    FILE *f = fopen(path, "rb");
+    assert(f && !fseeko(f, 0, SEEK_END));
+    off_t size = ftello(f);
+    assert(size > 0 && !fclose(f));
+    inject_cli(path, size);
+    assert(!unlink(path));
+}
+
 int main(void)
 {
     FILE *old = tmpfile(), *integers = tmpfile(), *decimals = tmpfile();
@@ -472,6 +591,7 @@ int main(void)
     inject_columns();
     inject_gzip();
     check_version();
+    check_cli();
     assert(!fclose(old) && !fclose(integers) && !fclose(decimals));
     puts("allocation failure tests passed");
     return 0;

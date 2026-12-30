@@ -5,6 +5,7 @@ The tables below are written by hand: deriving them from bx would hide drift.
 """
 import difflib
 import errno
+import gzip
 import json
 import os
 import re
@@ -21,14 +22,14 @@ bx = str(Path(sys.argv[1]).resolve())
 
 TEXT, BYTES = ["text", "json"], ["bytes"]
 COMMANDS = {  # name: (options with their aliases, output formats)
-    "inspect": ("--json", TEXT),
-    "freq": ("-c --column -d --delimiter --header --json", TEXT),
-    "stats": ("-c --column -d --delimiter --header --group-by --missing --sample --json", TEXT),
-    "filter": ("--where -d --delimiter --header --missing", BYTES),
-    "select": ("-c --columns -d --delimiter --header", BYTES),
-    "schema": ("-d --delimiter --header --missing --json", TEXT),
-    "validate": ("-d --delimiter --header --json", TEXT),
-    "head": ("-n", BYTES),
+    "inspect": ("--json --gzip", TEXT),
+    "freq": ("-c --column -d --delimiter --header --json --gzip", TEXT),
+    "stats": ("-c --column -d --delimiter --header --group-by --missing --sample --json --gzip", TEXT),
+    "filter": ("--where -d --delimiter --header --missing --gzip", BYTES),
+    "select": ("-c --columns -d --delimiter --header --gzip", BYTES),
+    "schema": ("-d --delimiter --header --missing --json --gzip", TEXT),
+    "validate": ("-d --delimiter --header --json --gzip", TEXT),
+    "head": ("-n --gzip", BYTES),
 }
 REPORTS = ["inspect", "freq", "stats", "schema", "validate"]
 SPELLINGS = sorted({option for options, _ in COMMANDS.values() for option in options.split()})
@@ -54,6 +55,8 @@ Table options:
 -d, --delimiter BYTE
 --header
 --json
+Any command above:
+--gzip
 bx commands --json
 bx --version
 """.splitlines()
@@ -63,31 +66,32 @@ NOTES = {"--sample": "stats only", "--missing TOKEN": "Stats/schema/filter",
 
 # Between them, a command's rows use every spelling. Each option affects the
 # output, except that select --header needs the empty input further down.
+# A row with --gzip gets the table compressed.
 TABLE = b"k|v\na|1\na|3\nb|.\n"
 GROUPS = (b"k\tcount\tmissing\tmin\tmax\tsum\tmean\tvariance\tstddev\n"
           b"a\t2\t0\t1\t3\t4\t2\t2\t1.4142135623731\nb\t0\t1\tNA\tNA\t0\tNA\tNA\tNA\n")
 WORKING = {
-    "inspect": [(["--json"], b'{"schema_version":1,"bytes":16,"lines":4,"newlines":4}\n')],
-    "head": [(["-n", "1"], b"k|v\n")],
+    "inspect": [(["--json", "--gzip"], b'{"schema_version":1,"bytes":16,"lines":4,"newlines":4}\n')],
+    "head": [(["--gzip", "-n", "1"], b"k|v\n")],
     "freq": [
         (["-c", "k", "-d", "|", "--header", "--json"],
          b'{"schema_version":1,"total":3,"distinct":2,"frequencies":'
          b'[{"value":"a","count":2},{"value":"b","count":1}]}\n'),
-        (["--column", "1", "--delimiter", "|", "--header"],
+        (["--column", "1", "--delimiter", "|", "--header", "--gzip"],
          b"value\tcount\tpercent\na\t2\t66.67%\nb\t1\t33.33%\n")],
     "stats": [
-        (["-c", "v", "-d", "|", "--header", "--group-by", "k", "--missing", ".", "--sample"], GROUPS),
+        (["-c", "v", "-d", "|", "--gzip", "--header", "--group-by", "k", "--missing", ".", "--sample"], GROUPS),
         (["--column", "2", "--delimiter", "|", "--header", "--missing", ".", "--json"],
          b'{"schema_version":1,"sample":false,"count":2,"missing":1,"min":1,"max":3,'
          b'"sum":4,"mean":2,"variance":1,"stddev":1}\n')],
     "filter": [
         (["--where", "v > 1", "-d", "|", "--header", "--missing", "."], b"k|v\na|3\n"),
-        (["--where", "2 == null", "--delimiter", "|", "--missing", "."], b"b|.\n")],
+        (["--where", "2 == null", "--gzip", "--delimiter", "|", "--missing", "."], b"b|.\n")],
     "select": [
         (["-c", "v,1", "-d", "|", "--header"], b"v|k\n1|a\n3|a\n.|b\n"),
-        (["--columns", "2", "--delimiter", "|"], b"v\n1\n3\n.\n")],
+        (["--columns", "2", "--delimiter", "|", "--gzip"], b"v\n1\n3\n.\n")],
     "schema": [
-        (["-d", "|", "--header", "--missing", "."],
+        (["-d", "|", "--gzip", "--header", "--missing", "."],
          b"column\ttype\tmissing\nk\ttext\t0\nv\ti64\t1\n"),
         (["--delimiter", "|", "--header", "--json"],
          b'{"schema_version":1,"rows":3,"columns":['
@@ -95,11 +99,11 @@ WORKING = {
          b'{"name":"v","index":2,"type":"text","missing":0}]}\n')],
     "validate": [
         (["-d", "|", "--header"], b"Valid table: 3 rows, 2 columns\n"),
-        (["--delimiter", "|", "--json"],
+        (["--delimiter", "|", "--json", "--gzip"],
          b'{"schema_version":1,"valid":true,"rows":4,"columns":2,"header":false}\n')],
 }
 
-# Text results for files named --json and -f. Only the named file has any data.
+# Text results for files named --json, --gzip and -f. Only the named file has any data.
 COLUMN = b"7\n9\n7\n"
 NAMED = {
     "inspect": ([], b"Bytes     6\nLines     3\nNewlines  3\n"),
@@ -131,13 +135,13 @@ def cases():
     """Yield (arguments, stdin, exit code, exact stdout or, on failure, stderr)."""
     for name, (options, _) in COMMANDS.items():
         for args, output in WORKING[name]:
-            yield [name, *args], TABLE, 0, output
+            yield [name, *args], gzip.compress(TABLE) if "--gzip" in args else TABLE, 0, output
         # The missing file shows that the option is rejected before opening it.
         for option in SPELLINGS:
             if option not in options.split():
                 yield [name, "missing", option], b"", 2, text(UNKNOWN)
         args, output = NAMED[name]
-        for file in ["--json", "-f"]:
+        for file in ["--json", "--gzip", "-f"]:
             yield [name, *args, "--", file], b"", 0, output
 
     # Required options are checked before opening the file, too.
@@ -210,7 +214,7 @@ def check_discovery(cwd):
 def main():
     check_tables()
     with tempfile.TemporaryDirectory() as d:
-        for file, data in [("table", TABLE), ("--json", COLUMN), ("-f", COLUMN)]:
+        for file, data in [("table", TABLE), ("--json", COLUMN), ("--gzip", COLUMN), ("-f", COLUMN)]:
             Path(d, file).write_bytes(data)
         # A few at a time: sanitized launches are slow, but mostly independent.
         with ThreadPoolExecutor(4) as pool:
