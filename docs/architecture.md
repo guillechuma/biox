@@ -8,6 +8,7 @@ arguments: classify the whole token as a position or name, then convert.
 | Layer | Sources | Responsibility |
 | --- | --- | --- |
 | Storage | `base.c`, `map.c` | Buffers, vectors, arenas and owned keys |
+| Decoding | `gzip.c`, `gzip_source.c` | Decode gzip and BGZF from memory; feed the decoder from a descriptor |
 | Views | `slice.c` | Byte comparisons, field selection, splitting, decimal parsing |
 | Streams | `io.c`, `lines.c` | Read chunks, assemble raw lines, expose content |
 | Typed filtering | `value.c`, `filter.c` | Tagged scalars, numeric and byte ordering, predicates and row filtering |
@@ -38,6 +39,34 @@ scales with D + K + L, plus reader scratch and sorting workspace. Input is
 read once, not stored in full. High cardinality can still exhaust memory.
 Sorting uses C's qsort; comparisons of tied counts can scan common prefixes.
 The map's expected probe cost assumes well-distributed hashes.
+
+## Compressed input
+
+Two layers, so that memory can be decoded without a descriptor and platform
+I/O stays in one file ([ADR 014](decisions/014-compressed-input.md)).
+
+1. `bx_gzip_decode` in `gzip.c` takes compressed bytes in pieces of any size
+   and returns plain bytes. It parses headers and trailers one byte at a time
+   and gives zlib only the raw deflate data. The caller says when input ends;
+   only then can an unfinished member be reported as truncated. `zlib.h` is
+   not visible in `biox.h`.
+2. `gzip_source.c` reads a descriptor with `read(2)` and calls the decoder.
+   `bx_gzip_reader` connects it to a `bx_reader` through a function pointer.
+   `bx_reader_next` therefore does not refer to the decoder, and programs
+   that do not use gzip link without zlib.
+
+**Live input.** zlib can hold output that did not fit in the caller's buffer.
+So the decoder asks zlib again even when it has no input, and the source
+reads only when that yields nothing. `read(2)` returns what a pipe holds;
+`fread` would wait for a full buffer.
+
+**Errors.** Bytes decoded before a damaged point are returned first, then the
+error. That makes results independent of buffer sizes, which `fuzz_gzip.c`
+checks. Statuses repeat because the decoder and source store them.
+
+**Memory.** The decoder makes three allocations: its own state, zlib's state
+and zlib's 32 KiB window. They total 40,104 bytes on the 64-bit systems
+tested and are reused for every member.
 
 ## Table data flow
 

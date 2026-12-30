@@ -11,12 +11,15 @@ COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN) $(FPFLAGS)
 SAN = -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 LIB = build/libbiox.a
 LDLIBS += -lm
-SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c
+# Only for programs that read gzip. bx and build/consumer must link without it.
+ZLIB = -lz
+SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c src/gzip.c src/gzip_source.c
 OBJ = $(SRC:src/%.c=build/%.o)
 # Objects whose allocations tests/alloc.c can fail: the library and the CLI's
 # column lists, which need the report code to link.
 ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli_table.o build/alloc-cli_report.o
-RENAME = $(foreach f,malloc calloc realloc free newlocale freelocale,-D$(f)=test_$(f))
+# Fortified headers would define read as an inline function.
+RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read,-D$(f)=test_$(f))
 
 .PHONY: all clean test sanitize bench bench-freq fuzz
 all: bx $(LIB)
@@ -53,13 +56,19 @@ build/alloc-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
 	$(COMPILE) $(SAN) $(RENAME) -c $< -o $@
 
 build/alloc: tests/alloc.c $(ALLOC_OBJ)
-	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/alloc-san: tests/alloc.c $(ALLOC_OBJ:build/alloc-%=build/alloc-san-%)
-	$(COMPILE) $(SAN) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(COMPILE) $(SAN) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/consumer: tests/consumer.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/gzip: tests/gzip.c $(LIB)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
+
+build/gzip-consumer: tests/gzip_consumer.c $(LIB)
+	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/accuracy: tests/accuracy.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -67,25 +76,29 @@ build/accuracy: tests/accuracy.c $(LIB)
 build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
 	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer
+test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer build/gzip build/gzip-consumer
 	./build/unit
 	./build/alloc
+	python3 tests/gzip_cases.py ./build/gzip ./build/gzip-consumer
 	./build/fenv
 	python3 tests/accuracy.py ./build/accuracy
 	python3 tests/cli.py ./bx ./build/cli-fenv ./build/consumer
 	python3 tests/cli_usage.py ./bx
 
 sanitize: build/alloc-san | build
-	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) -o build/unit-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
 	./build/unit-san
 	./build/alloc-san
-	$(COMPILE) $(SAN) -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) -o build/fenv-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/gzip.c $(SRC) $(LDLIBS) $(ZLIB) -o build/gzip-san
+	$(COMPILE) $(SAN) tests/gzip_consumer.c $(SRC) $(LDLIBS) $(ZLIB) -o build/gzip-consumer-san
+	python3 tests/gzip_cases.py ./build/gzip-san ./build/gzip-consumer-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/fenv.c $(SRC) $(LDLIBS) $(ZLIB) -o build/fenv-san
 	./build/fenv-san
-	$(COMPILE) $(SAN) -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) -o build/accuracy-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) $(ZLIB) -o build/accuracy-san
 	python3 tests/accuracy.py ./build/accuracy-san
-	$(COMPILE) $(SAN) src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/bx-san
-	$(COMPILE) $(SAN) -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) -o build/cli-fenv-san
-	$(COMPILE) $(SAN) tests/consumer.c $(SRC) $(LDLIBS) -o build/consumer-san
+	$(COMPILE) $(SAN) src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) $(ZLIB) -o build/bx-san
+	$(COMPILE) $(SAN) -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) $(ZLIB) -o build/cli-fenv-san
+	$(COMPILE) $(SAN) tests/consumer.c $(SRC) $(LDLIBS) $(ZLIB) -o build/consumer-san
 	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san ./build/consumer-san
 	python3 tests/cli_usage.py ./build/bx-san
 
@@ -99,7 +112,7 @@ bench-freq: bx
 	python3 bench/freq.py
 
 fuzz: | build
-	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz.c $(SRC) $(LDLIBS) -o build/fuzz
+	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz.c $(SRC) $(LDLIBS) $(ZLIB) -o build/fuzz
 	# fuzz_projection selects [0] with tab and [1, 1] with CR, respectively.
 	printf 'd\r\tx\n' > build/field-cr
 	printf 'a\r\rb\n' > build/delimiter-cr
@@ -113,6 +126,9 @@ fuzz: | build
 	printf 'a\ta\n1\t2345\n' > build/header-duplicate
 	printf 'a\t\n1\t23\n' > build/header-empty
 	./build/fuzz -runs=10000 -seed_inputs=build/field-cr,build/delimiter-cr,build/decimal-127,build/decimal-128,build/long-row,build/header-rows,build/header-width,build/header-duplicate,build/header-empty
+	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz_gzip.c $(SRC) $(LDLIBS) $(ZLIB) -o build/fuzz-gzip
+	python3 tests/gzip_cases.py --seeds build/gzip-seeds
+	./build/fuzz-gzip -runs=10000 -seed_inputs=@build/gzip-seeds/list
 
 clean:
 	rm -rf build bx

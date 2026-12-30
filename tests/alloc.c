@@ -1,7 +1,8 @@
-/* Fail every allocation of each scan, standalone decimal conversion and CLI
-   column list in turn (G08). The Makefile compiles their sources for this
-   test with the allocator and locale calls renamed to the wrappers below.
-   Allocations inside libc are not counted. */
+/* Fail every allocation of each scan, standalone decimal conversion, CLI
+   column list and gzip source in turn (G08), and every read of the last. The
+   Makefile compiles their sources for this test with the allocator, locale and
+   read(2) calls renamed to the wrappers below. zlib allocates through the
+   library, so its allocations fail too. Those inside libc are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -12,11 +13,14 @@
 #include <locale.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <zlib.h>
 #ifdef __APPLE__
 #include <xlocale.h>
 #endif
 
 static size_t calls, fail_at, live; /* fail_at zero never fails */
+static size_t zeroed;               /* bytes requested from calloc */
 
 static int refuse(void)
 {
@@ -32,6 +36,7 @@ void *test_realloc(void *old, size_t size);
 void test_free(void *p);
 locale_t test_newlocale(int mask, const char *name, locale_t base);
 void test_freelocale(locale_t locale);
+ssize_t test_read(int fd, void *data, size_t size);
 
 void *test_malloc(size_t size)
 {
@@ -43,6 +48,7 @@ void *test_malloc(size_t size)
 void *test_calloc(size_t count, size_t size)
 {
     void *p = refuse() ? NULL : calloc(count, size);
+    zeroed += count * size;
     live += p != NULL;
     return p;
 }
@@ -73,6 +79,20 @@ void test_freelocale(locale_t locale)
 {
     --live;
     freelocale(locale);
+}
+
+/* Reads [bad_read, bad_read + bad_reads) fail with read_error. */
+static size_t reads, bad_read, bad_reads;
+static int read_error;
+
+ssize_t test_read(int fd, void *data, size_t size)
+{
+    size_t n = ++reads;
+    if (bad_read && n >= bad_read && n - bad_read < bad_reads) {
+        errno = read_error;
+        return -1;
+    }
+    return read(fd, data, size);
 }
 
 /* A flat copy of everything a result promises, not of its pointers. */
@@ -300,6 +320,102 @@ static void inject_columns(void)
     printf("columns: %zu allocation failures\n", points);
 }
 
+/* The same line, long enough for matches, repeated in one member or many. */
+static FILE *compressed_lines(size_t lines, size_t members)
+{
+    FILE *f = tmpfile();
+    assert(f);
+    static const char line[] = "sample\tgroup\t0123456789\n";
+    uint8_t out[4096];
+    for (size_t m = 0; m < members; ++m) {
+        z_stream z = {0};
+        assert(deflateInit2(&z, 6, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+        for (size_t i = 0; i <= lines; ++i) {
+            z.next_in = (Bytef *)(uintptr_t)line;
+            z.avail_in = i < lines ? sizeof line - 1 : 0;
+            do {
+                z.next_out = out;
+                z.avail_out = sizeof out;
+                assert(deflate(&z, i < lines ? Z_NO_FLUSH : Z_FINISH) != Z_STREAM_ERROR);
+                assert(bx_write(f, (bx_slice){out, sizeof out - z.avail_out}) == BX_OK);
+            } while (!z.avail_out);
+        }
+        assert(deflateEnd(&z) == Z_OK);
+    }
+    assert(!fflush(f));
+    return f;
+}
+
+/* A failure must repeat without another read or allocation. */
+static bx_status scan_gzip(FILE *in, bx_stats *stats)
+{
+    uint8_t buffer[100], scratch[4096];
+    int fd = fileno(in);
+    assert(lseek(fd, 0, SEEK_SET) == 0);
+    calls = zeroed = reads = 0;
+    bx_gzip_source source = bx_gzip_source_init(fd, buffer, sizeof buffer);
+    bx_reader reader = bx_gzip_reader(&source, scratch, sizeof scratch);
+    bx_status status = bx_inspect(&reader, stats);
+    if (status != BX_OK) {
+        size_t before = calls + reads;
+        int saved = errno;
+        bx_slice chunk;
+        errno = 0;
+        assert(bx_reader_next(&reader, &chunk) == status && !chunk.len);
+        assert(calls + reads == before && (status != BX_IO || errno == saved));
+        errno = saved;
+    }
+    bx_gzip_source_free(&source);
+    assert(!live);
+    return status;
+}
+
+static void inject_gzip(void)
+{
+    const size_t lines = 2000;
+    FILE *in = compressed_lines(lines, 2);
+    bx_stats stats = {0};
+    assert(scan_gzip(in, &stats) == BX_OK && stats.newlines == 2 * lines);
+    const size_t points = calls, total = reads, memory = zeroed;
+    assert(points == 3 && total > 3); /* our state, then zlib's state and window */
+    for (size_t n = 1; n <= points; ++n) {
+        stats = (bx_stats){.bytes = 42};
+        fail_at = n;
+        assert(scan_gzip(in, &stats) == BX_NOMEM && calls == n && stats.bytes == 42);
+        fail_at = 0;
+        assert(scan_gzip(in, &stats) == BX_OK && stats.newlines == 2 * lines);
+    }
+    printf("gzip: %zu allocation failures\n", points);
+
+    /* The last read is the one that finds the end of the input. */
+    for (size_t n = 1; n <= total; ++n) {
+        stats = (bx_stats){.bytes = 42};
+        bad_read = n;
+        bad_reads = 1;
+        read_error = EIO;
+        assert(scan_gzip(in, &stats) == BX_IO && errno == EIO);
+        assert(reads == n && stats.bytes == 42);
+        bad_reads = 2;
+        read_error = EINTR;
+        assert(scan_gzip(in, &stats) == BX_OK && reads == total + 2);
+        assert(stats.newlines == 2 * lines);
+    }
+    bad_read = 0;
+    printf("gzip: %zu read failures\n", total);
+    assert(!fclose(in));
+
+    /* Neither a longer input nor more members changes what is allocated. */
+    const struct { size_t lines, members; } sizes[] = {{500000, 1}, {200, 3000}};
+    for (size_t i = 0; i < 2; ++i) {
+        in = compressed_lines(sizes[i].lines, sizes[i].members);
+        assert(scan_gzip(in, &stats) == BX_OK);
+        assert(stats.newlines == sizes[i].lines * sizes[i].members);
+        assert(calls == points && zeroed == memory);
+        assert(!fclose(in));
+    }
+    printf("gzip: %zu bytes at every size\n", memory);
+}
+
 int main(void)
 {
     FILE *old = tmpfile(), *integers = tmpfile(), *decimals = tmpfile();
@@ -319,6 +435,7 @@ int main(void)
     inject("filter", filter, old, decimals);
     inject_decimal();
     inject_columns();
+    inject_gzip();
     assert(!fclose(old) && !fclose(integers) && !fclose(decimals));
     puts("allocation failure tests passed");
     return 0;

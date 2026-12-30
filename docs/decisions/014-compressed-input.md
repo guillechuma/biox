@@ -1,7 +1,8 @@
 # ADR 014 — Decode gzip and BGZF in the library
 
 **Status:** Accepted for 0.x ([C2](../milestones/002-compressed-streams.md),
-[study](../research/003-compressed-input.md)). Not yet implemented.
+[study](../research/003-compressed-input.md)). The library part is
+implemented; `bx` does not accept `--gzip` yet.
 
 **Decision.** Decode gzip and BGZF in-process, serially, with system zlib,
 and only when the caller asks. Any detectable corruption or truncation is an

@@ -13,7 +13,8 @@ extern "C" {
 
 typedef enum {
     BX_OK, BX_EOF, BX_INVALID, BX_OVERFLOW, BX_NOMEM, BX_IO, BX_LIMIT, BX_NOT_FOUND, BX_RANGE,
-    BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH, BX_FENV
+    BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH, BX_FENV,
+    BX_TRUNCATED, BX_CORRUPT
 } bx_status;
 
 const char *bx_status_string(bx_status status);
@@ -115,17 +116,87 @@ void *bx_arena_alloc(bx_arena *arena, size_t size, size_t alignment);
 void bx_arena_reset(bx_arena *arena);
 
 /* Borrow the FILE and nonempty scratch storage exclusively during iteration.
-   Reads may run ahead. A returned chunk expires on the next read. */
+   Reads may run ahead. A returned chunk expires on the next read.
+   If source is set, it replaces the FILE: it fills up to capacity bytes of
+   scratch and returns BX_OK with a nonempty chunk, or another status with an
+   empty one. The reader borrows context. Create readers with bx_reader_init
+   or bx_gzip_reader. */
 typedef struct {
     FILE *stream;
     uint8_t *scratch;
     size_t capacity;
+    bx_status (*source)(void *context, void *scratch, size_t capacity, bx_slice *chunk);
+    void *context;
 } bx_reader;
 
 bx_reader bx_reader_init(FILE *stream, void *scratch, size_t capacity);
 bx_status bx_reader_next(bx_reader *reader, bx_slice *chunk);
 /* Does not flush or close. Caller checks final fflush/fclose. */
 bx_status bx_write(FILE *out, bx_slice bytes);
+
+/* Gzip and BGZF input (ADR 014). Programs that call these functions link with
+   -lz; others need not. BX_TRUNCATED: the input is empty, ends inside a
+   member, or is BGZF (any member has a BC extra subfield of length 2) whose
+   last member is not an empty BGZF block. BX_CORRUPT: anything else that is
+   not a sequence of complete members, including bytes after the last one,
+   even zeros. Plain gzip cut exactly between members is a valid file and
+   cannot be detected.
+
+   Unverified output: a member's checksum follows its data, so output can
+   precede an error. Trust it only after BX_EOF.
+
+   Memory: a few hundred bytes plus what zlib allocates, about 40 KiB, fixed
+   however long the input or its lines are. Output has no size limit and a tiny
+   file can hold one huge line: cap bx_lines for untrusted input. */
+
+/* Decode memory, without I/O. Zero-initialize. Do not copy a live decoder.
+   Fields are private. Allocates on first use; free it even after a failure. */
+typedef struct {
+    struct bx_gzip_state *state;
+    bx_status status;
+} bx_gzip_decoder;
+
+/* Consume bytes from the front of input, advancing it, and write up to
+   capacity bytes to out, which must not overlap input. end says that nothing
+   follows this input.
+   BX_OK, nonempty chunk: decoded bytes, borrowed from out. Call again with
+   what is left of input, even if that is empty: more output may be held.
+   BX_OK, empty chunk: all input was used and nothing is held. Supply more
+   input or set end.
+   BX_EOF: every member was verified and end was set.
+   Any other status, BX_NOMEM included, is terminal like BX_EOF: it repeats
+   and clears chunk. Only BX_INVALID for an empty out or a NULL nonempty input
+   changes nothing and can be retried. */
+bx_status bx_gzip_decode(bx_gzip_decoder *decoder, bx_slice *input, int end,
+                         void *out, size_t capacity, bx_slice *chunk);
+/* Release and reset, ready for a new input. */
+void bx_gzip_decoder_free(bx_gzip_decoder *decoder);
+
+/* Decode a POSIX file descriptor through a bx_reader. Borrows the descriptor
+   and the nonempty compressed buffer exclusively; the caller closes the
+   descriptor. Do not copy a live source. Fields are private. */
+typedef struct {
+    bx_gzip_decoder decoder;
+    int fd;
+    uint8_t *buffer;
+    size_t capacity;
+    bx_slice pending;
+    int end;
+    int error;
+} bx_gzip_source;
+
+/* Decoding starts at the descriptor's current offset and reads ahead. Bytes
+   already buffered in a FILE are not seen, so pass a descriptor that nothing
+   else has read from, in blocking mode. */
+bx_gzip_source bx_gzip_source_init(int fd, void *buffer, size_t capacity);
+/* The source must stay in place and outlive the reader. Scratch receives
+   decoded bytes and must not overlap the compressed buffer. The reader
+   returns decoded bytes before it reads again, so a chunk may be short.
+   Interrupted reads (EINTR) are retried. Other read failures return BX_IO
+   and set errno. All statuses but BX_OK repeat, BX_IO with the same errno. */
+bx_reader bx_gzip_reader(bx_gzip_source *source, void *scratch, size_t capacity);
+/* Frees the decoder. Does not close the descriptor. */
+void bx_gzip_source_free(bx_gzip_source *source);
 
 /* Borrow reader exclusively. Do not copy. Always call bx_lines_free.
    max_bytes counts the full raw line, including LF; SIZE_MAX disables the cap. */
@@ -342,7 +413,15 @@ typedef struct {
 bx_status bx_stats_update(bx_stats *stats, bx_slice bytes);
 uint64_t bx_stats_lines(const bx_stats *stats);
 bx_status bx_inspect(bx_reader *reader, bx_stats *result);
+/* Copy up to this many lines, stopping exactly after the last LF. Returns
+   without waiting for more input on a live FILE. */
 bx_status bx_head(FILE *in, FILE *out, uint64_t lines);
+/* The same for any reader, such as gzip. Writes whole chunks up to the last
+   requested LF and buffers no lines. Discards the rest of that chunk and does
+   not check input past it. BX_OK at the last LF or at the end of input. On
+   failure, earlier output may have been written. Zero lines reads nothing.
+   Over a live FILE use bx_head: a plain reader may wait for a full chunk. */
+bx_status bx_reader_head(bx_reader *reader, FILE *out, uint64_t lines);
 
 #ifdef __cplusplus
 }

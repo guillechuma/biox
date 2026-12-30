@@ -2,13 +2,17 @@
 
 bx_reader bx_reader_init(FILE *stream, void *scratch, size_t capacity)
 {
-    return (bx_reader){stream, scratch, capacity};
+    return (bx_reader){.stream = stream, .scratch = scratch, .capacity = capacity};
 }
 
 bx_status bx_reader_next(bx_reader *reader, bx_slice *chunk)
 {
     *chunk = (bx_slice){0};
-    if (!reader->stream || !reader->scratch || !reader->capacity)
+    if (!reader->scratch || !reader->capacity)
+        return BX_INVALID;
+    if (reader->source)
+        return reader->source(reader->context, reader->scratch, reader->capacity, chunk);
+    if (!reader->stream)
         return BX_INVALID;
     if (ferror(reader->stream))
         return BX_IO;

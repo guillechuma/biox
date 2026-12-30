@@ -1,10 +1,10 @@
 # biox
 
-C17 building blocks for bioinformatics data tools. `bx` is a small CLI built on the public API in [`include/biox.h`](include/biox.h). This first version handles raw byte streams, not biological formats or compressed files.
+C17 building blocks for bioinformatics data tools. `bx` is a small CLI built on the public API in [`include/biox.h`](include/biox.h). This first version handles raw byte streams and plain tables, not biological formats. The library can also [read gzip and BGZF](#read-gzip-and-bgzf). `bx` cannot yet: it has no `--gzip` flag, and `bx inspect x.gz` counts the compressed bytes.
 
 ## Build and try
 
-On macOS or Linux, use Make and a C17 compiler. The build uses system libc and libm; numeric parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux). The checkout directory can have any name.
+On macOS or Linux, use Make, a C17 compiler and zlib 1.2.11 or later with its header (in the macOS SDK; `zlib1g-dev` on Debian and Ubuntu). The build uses system libc and libm; numeric parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux). The checkout directory can have any name.
 
 ```sh
 make
@@ -418,6 +418,73 @@ int main(void)
 
 Pass valid pointers unless documented otherwise. Slices borrow bytes. Buffers own heap storage and must be freed. Arenas borrow fixed storage and never grow. Readers borrow both the stream and scratch space; callers close streams. The API is experimental.
 
+### Read gzip and BGZF
+
+A `bx_gzip_source` decodes a POSIX file descriptor. The reader made from it
+works with `bx_inspect`, `bx_lines` and therefore tables. This program counts
+the lines of compressed standard input. Add `-lz` to link it; programs that
+do not use gzip need no zlib.
+
+```c
+#include "biox.h"
+#include <inttypes.h>
+
+int main(void)
+{
+    static uint8_t compressed[65536], scratch[65536];
+    bx_gzip_source source = bx_gzip_source_init(0, compressed, sizeof compressed);
+    bx_reader reader = bx_gzip_reader(&source, scratch, sizeof scratch);
+    bx_stats stats;
+    bx_status status = bx_inspect(&reader, &stats);
+    bx_gzip_source_free(&source);
+    if (status != BX_OK) {
+        fprintf(stderr, "%s\n", bx_status_string(status));
+        return 1;
+    }
+    printf("%" PRIu64 " lines\n", bx_stats_lines(&stats));
+    return 0;
+}
+```
+
+You choose gzip explicitly; nothing is detected. The caller owns both buffers
+and closes the descriptor. Pass one that nothing else has read from, because
+bytes already buffered in a `FILE` are not seen. The source must stay in
+place and outlive its reader. Free it after the reader's last use.
+
+- **`BX_TRUNCATED`:** the input is empty or ends inside a member, or BGZF
+  lacks its final empty block. One BGZF block makes the whole input BGZF.
+- **`BX_CORRUPT`:** any other damage, input that is not gzip, or any bytes
+  after the last member, even zeros.
+- **Not detectable:** plain gzip cut exactly between members is a valid file.
+- **Trust results only after `BX_EOF`.** A checksum follows its data, so
+  bytes can arrive before an error. Operations that return a result, such as
+  `bx_inspect` and `bx_freq_read`, already keep the old one on failure.
+- **Memory** is about 40 KiB plus your buffers, whatever the input size. Set
+  a finite `bx_lines` limit for untrusted input: a 64 KiB file can hold one
+  64 MiB line.
+
+`bx_reader_head` copies the first lines from any reader. On a live pipe it
+returns as soon as the producer has flushed them. It does not check input
+beyond that point. For a plain `FILE`, keep using `bx_head`.
+
+To decode memory, use the decoder alone. Given `bx_slice input` with the
+whole compressed input:
+
+```c
+bx_gzip_decoder decoder = {0};
+uint8_t out[4096];
+bx_slice chunk;
+bx_status status;
+while ((status = bx_gzip_decode(&decoder, &input, 1, out, sizeof out, &chunk)) == BX_OK)
+    fwrite(chunk.data, 1, chunk.len, stdout);
+bx_gzip_decoder_free(&decoder);
+if (status != BX_EOF)
+    fprintf(stderr, "%s\n", bx_status_string(status));
+```
+
+The `1` says that no input follows. When input arrives in pieces, pass 0 and
+call again until the chunk is empty, then supply the next piece.
+
 ## Iterate over lines
 
 See the [glossary](docs/glossary.md) for precise lifetime and text semantics.
@@ -525,11 +592,11 @@ before granting trust; restart or use `/reload` after skill edits. Examples:
 See [decision evaluations](evals/README.md) for read-only exercises.
 
 ```sh
-make test       # C unit, allocation failure, accuracy, consumer and CLI tests (Python 3, Bash)
+make test       # C unit, allocation failure, gzip, accuracy, consumer and CLI tests (Python 3, Bash)
 make sanitize   # the same tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
-make fuzz       # 10,000 libFuzzer runs seeded with projection, decimal, long row and header cases
+make fuzz       # 10,000 libFuzzer runs each for plain input and gzip, with seeds
 make clean
 ```
 

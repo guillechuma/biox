@@ -37,6 +37,8 @@ limits, and an example where a nearby term would mean something different.
 - **Chunk** — one read from a reader, borrowed until its next read. Boundaries
   have no meaning in the input format. Block reads may wait for a full chunk
   or EOF on a pipe; use `bx_head` for early termination on live input.
+- **Reader source** — a function and context that supply a reader's chunks in
+  place of a `FILE`. The reader borrows the context, which must outlive it.
 - **Newline** — one LF byte. CRLF contributes one newline.
 - **Raw line** — bytes through the next LF inclusive, or a nonempty final
   fragment. Concatenating raw lines reproduces the exact input. Empty input
@@ -91,6 +93,25 @@ limits, and an example where a nearby term would mean something different.
   one-based. A stream's current file position may be ahead of the logical
   position because the reader buffers data.
 
+## Compressed input
+
+- **Member** — one gzip header, its compressed data and a trailer holding a
+  checksum and length. A gzip file is one or more members; their outputs are
+  concatenated. A member can be empty. Boundaries have no meaning in the
+  output: a line can span members.
+- **BGZF** — gzip in which each member, called a block, records its own
+  compressed size in a `BC` extra subfield. biox treats input with any such
+  member as BGZF.
+- **Marker** — the empty BGZF block that must end BGZF input. Its absence
+  means the input was cut. Plain gzip has no equivalent.
+- **Decoder** (`bx_gzip_decoder`) — turns compressed bytes from memory into
+  plain bytes. It owns zlib's state, never the input or output.
+- **Gzip source** (`bx_gzip_source`) — a decoder plus a borrowed descriptor
+  and compressed buffer. It is a reader source.
+- **Truncated** — more input was required: it was empty, stopped inside a
+  member or lacked the BGZF marker. **Corrupt** — the bytes present are
+  wrong, including any that follow the last member.
+
 ## Numeric summaries
 
 - **Group** — all rows sharing an exact byte key. Keys are labels, not
@@ -122,4 +143,5 @@ nonzero double.
 `BX_INVALID` rejects malformed arguments, `BX_OVERFLOW` signals an
 unrepresentable size or value, and `BX_LIMIT` signals a configured policy
 limit. Neither is an allocation failure (`BX_NOMEM`). `BX_IO` means a stream
-operation failed. Library statuses are not CLI exit codes.
+operation failed. `BX_TRUNCATED` and `BX_CORRUPT` describe compressed input
+only; a failed read of it is still `BX_IO`. Library statuses are not CLI exit codes.

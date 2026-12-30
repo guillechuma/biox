@@ -54,3 +54,28 @@ bx_status bx_head(FILE *in, FILE *out, uint64_t lines)
     }
     return BX_OK;
 }
+
+bx_status bx_reader_head(bx_reader *reader, FILE *out, uint64_t lines)
+{
+    while (lines) {
+        bx_slice chunk;
+        bx_status status = bx_reader_next(reader, &chunk);
+        if (status != BX_OK)
+            return status == BX_EOF ? BX_OK : status;
+        size_t len = 0;
+        while (lines && len < chunk.len) {
+            bx_slice rest = {chunk.data + len, chunk.len - len};
+            size_t lf = bx_slice_find(rest, '\n');
+            if (lf == rest.len) {
+                len = chunk.len;
+            } else {
+                len += lf + 1;
+                --lines;
+            }
+        }
+        status = bx_write(out, (bx_slice){chunk.data, len});
+        if (status != BX_OK)
+            return status;
+    }
+    return BX_OK;
+}

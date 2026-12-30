@@ -20,6 +20,8 @@ const char *bx_status_string(bx_status status)
     case BX_DUPLICATE_NAME: return "duplicate column name";
     case BX_FENV: return "round-to-nearest floating-point mode required";
     case BX_WIDTH: return "inconsistent row width";
+    case BX_TRUNCATED: return "truncated compressed input";
+    case BX_CORRUPT: return "corrupt compressed input";
     }
     return "unknown status";
 }

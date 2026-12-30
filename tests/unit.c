@@ -70,6 +70,76 @@ static void streams(void)
     assert(!fclose(f));
 }
 
+/* A source of n-byte chunks that ends with a chosen status. */
+typedef struct {
+    bx_slice left;
+    size_t n;
+    bx_status end;
+} test_source;
+
+static bx_status test_source_next(void *context, void *scratch, size_t capacity, bx_slice *chunk)
+{
+    test_source *s = context;
+    size_t n = s->left.len < s->n ? s->left.len : s->n;
+    assert(n <= capacity && !chunk->len);
+    if (!n)
+        return s->end;
+    memcpy(scratch, s->left.data, n);
+    *chunk = (bx_slice){scratch, n};
+    s->left.data += n;
+    s->left.len -= n;
+    return BX_OK;
+}
+
+static void reader_sources(void)
+{
+    static const uint8_t input[] = {'a', '\r', '\n', 0, '\n', '\n', 'b'};
+    static const size_t ends[] = {0, 3, 5, 6, 7, 7}; /* after n lines */
+    const bx_slice all = {input, sizeof input};
+    uint8_t scratch[8], copied[8];
+    bx_slice chunk;
+    FILE *f = tmpfile();
+    assert(f && bx_write(f, all) == BX_OK);
+    for (size_t n = 1; n <= sizeof scratch; ++n) {
+        for (uint64_t lines = 0; lines < sizeof ends / sizeof *ends; ++lines) {
+            for (int hooked = 0; hooked < 2; ++hooked) {
+                test_source source = {all, n, BX_CORRUPT};
+                bx_reader reader = bx_reader_init(f, scratch, n);
+                if (hooked)
+                    reader = (bx_reader){.scratch = scratch, .capacity = n,
+                                         .source = test_source_next, .context = &source};
+                rewind(f);
+                FILE *out = tmpfile();
+                /* Only a head that needs the end of the input sees its error. */
+                bx_status end = hooked && lines > 3 ? BX_CORRUPT : BX_OK;
+                assert(out && bx_reader_head(&reader, out, lines) == end);
+                if (!lines) /* nothing was read */
+                    assert(source.left.len == all.len && ftell(f) == 0);
+                rewind(out);
+                assert(fread(copied, 1, sizeof copied, out) == ends[lines]);
+                assert(!memcmp(copied, input, ends[lines]));
+                assert(!fclose(out));
+            }
+        }
+    }
+    /* Operations keep their previous result when a source fails. */
+    test_source source = {all, 2, BX_TRUNCATED};
+    bx_reader reader = {.scratch = scratch, .capacity = 2,
+                        .source = test_source_next, .context = &source};
+    bx_stats stats = {.bytes = 42};
+    assert(bx_inspect(&reader, &stats) == BX_TRUNCATED && stats.bytes == 42);
+    reader.scratch = NULL;
+    assert(bx_reader_next(&reader, &chunk) == BX_INVALID && !chunk.len);
+    reader = bx_reader_init(NULL, scratch, sizeof scratch);
+    assert(!reader.source && !reader.context);
+    assert(bx_reader_next(&reader, &chunk) == BX_INVALID);
+    for (int status = BX_OK; status <= BX_CORRUPT; ++status)
+        for (int other = BX_OK; other <= status; ++other)
+            assert((status == other) == !strcmp(bx_status_string((bx_status)status),
+                                                bx_status_string((bx_status)other)));
+    assert(!fclose(f));
+}
+
 static void slices(void)
 {
     bx_slice empty = {0};
@@ -307,6 +377,9 @@ static void write_errors(void)
         rewind(in);
         clearerr(out);
         assert(bx_head(in, out, 1) == BX_IO);
+        rewind(in);
+        clearerr(out);
+        assert(bx_reader_head(&reader, out, 1) == BX_IO);
         assert(!fclose(in));
     }
     fclose(out);
@@ -758,6 +831,7 @@ int main(void)
     buffers();
     arenas();
     streams();
+    reader_sources();
     write_errors();
     puts("unit tests passed");
 }
