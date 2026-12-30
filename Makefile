@@ -13,8 +13,9 @@ LIB = build/libbiox.a
 LDLIBS += -lm
 SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c
 OBJ = $(SRC:src/%.c=build/%.o)
-# Library objects whose allocations tests/alloc.c can fail.
-ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o)
+# Objects whose allocations tests/alloc.c can fail: the library and the CLI's
+# column lists, which need the report code to link.
+ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli_table.o build/alloc-cli_report.o
 RENAME = $(foreach f,malloc calloc realloc free newlocale freelocale,-D$(f)=test_$(f))
 
 .PHONY: all clean test sanitize bench bench-freq fuzz

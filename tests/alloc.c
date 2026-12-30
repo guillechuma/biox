@@ -1,10 +1,11 @@
-/* Fail every allocation of each scan in turn (G08). The Makefile compiles the
-   library sources for this test with the allocator and locale calls renamed
-   to the wrappers below. Allocations inside libc are not counted. */
+/* Fail every allocation of each scan, standalone decimal conversion and CLI
+   column list in turn (G08). The Makefile compiles their sources for this
+   test with the allocator and locale calls renamed to the wrappers below.
+   Allocations inside libc are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include "biox.h"
+#include "../src/cli_table.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -237,6 +238,68 @@ static void inject(const char *name, operation *run, FILE *old, FILE *new)
     printf("%s: %zu allocation failures\n", name, points);
 }
 
+static void inject_decimal(void)
+{
+    char text[140];
+    int len = snprintf(text, sizeof text, "%0130d.5", 7);
+    assert(len == 132); /* long enough for a heap copy */
+    bx_slice token = {(const uint8_t *)text, (size_t)len};
+    double value = 0;
+    calls = 0;
+    assert(bx_parse_f64(token, &value) == BX_OK && value == 7.5 && !live);
+    size_t points = calls;
+    assert(points == 2); /* the locale and the copy */
+    for (size_t n = 1; n <= points; ++n) {
+        value = 42;
+        calls = 0;
+        fail_at = n;
+        bx_status status = bx_parse_f64(token, &value);
+        fail_at = 0;
+        assert(status == BX_NOMEM && calls == n);
+        assert(value == 42 && !live);
+        assert(bx_parse_f64(token, &value) == BX_OK && value == 7.5 && !live);
+    }
+    printf("decimal: %zu allocation failures\n", points);
+}
+
+static void check_columns(const cli_columns *columns)
+{
+    assert(columns->parts.len == 40 && columns->named);
+    for (size_t i = 0; i < 40; ++i)
+        assert(columns->indices[i] == (i % 2 ? SIZE_MAX : 0));
+}
+
+static void inject_columns(void)
+{
+    char list[81] = "", rejected[84];
+    for (size_t i = 0; i < 20; ++i)
+        strcat(list, i ? ",1,a" : "1,a");
+    snprintf(rejected, sizeof rejected, "%s,-b", list);
+    cli_columns columns;
+    calls = 0;
+    assert(cli_columns_parse(list, &columns) == BX_OK);
+    size_t points = calls;
+    assert(points > 2); /* the split grows, then the indices */
+    check_columns(&columns);
+    cli_columns_free(&columns);
+    assert(!live);
+    for (size_t n = 1; n <= points; ++n) {
+        calls = 0;
+        fail_at = n;
+        bx_status status = cli_columns_parse(list, &columns);
+        fail_at = 0;
+        assert(status == BX_NOMEM && calls == n);
+        /* A failure owns nothing, so there is nothing for the caller to free. */
+        assert(!columns.parts.data && !columns.indices && !live);
+        assert(cli_columns_parse(list, &columns) == BX_OK);
+        check_columns(&columns);
+        cli_columns_free(&columns);
+        assert(!live);
+    }
+    assert(cli_columns_parse(rejected, &columns) == BX_INVALID && !live);
+    printf("columns: %zu allocation failures\n", points);
+}
+
 int main(void)
 {
     FILE *old = tmpfile(), *integers = tmpfile(), *decimals = tmpfile();
@@ -254,6 +317,8 @@ int main(void)
     inject("schema", schema, old, decimals);
     inject("numeric", numeric, old, integers);
     inject("filter", filter, old, decimals);
+    inject_decimal();
+    inject_columns();
     assert(!fclose(old) && !fclose(integers) && !fclose(decimals));
     puts("allocation failure tests passed");
     return 0;

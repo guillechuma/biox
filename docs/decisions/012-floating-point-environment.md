@@ -40,5 +40,12 @@ supported environment around these calls or handle `BX_FENV`. The CLI
 reports an environment failure as exit 1, not a row, usage or variance
 error. No new flags or report fields.
 
+The required compiler flags can also change the last digits of `stats`
+results, because Clang's `-ffp-model=strict` stops combining multiply and add.
+On macOS ARM64 the variance of 0.1, 0.7 and 1.3 went from
+`0.23999999999999996` to `0.23999999999999994`. Neither is more accurate in
+general ([N01](../audit/002-foundation-reassessment.md#new-findings)). Compare
+saved results with a tolerance, or regenerate them, rather than byte for byte.
+
 **Revisit** if a supported platform cannot reliably report its mode, or
 if a consumer requires directed rounding or stronger environment isolation.
