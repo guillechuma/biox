@@ -18,8 +18,9 @@ OBJ = $(SRC:src/%.c=build/%.o)
 # Objects whose allocations tests/alloc.c can fail: the library and the CLI's
 # column lists, which need the report code to link.
 ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli_table.o build/alloc-cli_report.o
-# Fortified headers would define read as an inline function.
-RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read,-D$(f)=test_$(f))
+# Fortified headers would define read as an inline function. zlib's inflateInit2
+# is a macro that calls inflateInit2_ with the version of zlib.h.
+RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read inflateInit2_,-D$(f)=test_$(f))
 
 .PHONY: all clean test sanitize bench bench-freq fuzz
 all: bx $(LIB)

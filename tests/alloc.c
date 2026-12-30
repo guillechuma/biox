@@ -1,8 +1,9 @@
 /* Fail every allocation of each scan, standalone decimal conversion, CLI
    column list and gzip source in turn (G08), and every read of the last. The
-   Makefile compiles their sources for this test with the allocator, locale and
-   read(2) calls renamed to the wrappers below. zlib allocates through the
-   library, so its allocations fail too. Those inside libc are not counted. */
+   Makefile compiles their sources for this test with the allocator, locale,
+   read(2) and inflateInit2_ calls renamed to the wrappers below. zlib
+   allocates through the library, so its allocations fail too. Those inside
+   libc are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -93,6 +94,15 @@ ssize_t test_read(int fd, void *data, size_t size)
         return -1;
     }
     return read(fd, data, size);
+}
+
+/* Stands in for a zlib whose major version differs from the header's. */
+static int other_zlib;
+int test_inflateInit2_(z_streamp z, int bits, const char *version, int size);
+
+int test_inflateInit2_(z_streamp z, int bits, const char *version, int size)
+{
+    return inflateInit2_(z, bits, other_zlib ? "0" : version, size);
 }
 
 /* A flat copy of everything a result promises, not of its pointers. */
@@ -416,6 +426,31 @@ static void inject_gzip(void)
     printf("gzip: %zu bytes at every size\n", memory);
 }
 
+/* Terminal, unlike BX_INVALID for bad arguments, and it uses no input. */
+static void check_version(void)
+{
+    static const uint8_t bytes[] = {0x1f, 0x8b};
+    uint8_t out[16];
+    bx_gzip_decoder decoder = {0};
+    bx_slice input = {bytes, sizeof bytes}, chunk;
+    calls = 0;
+    other_zlib = 1;
+    assert(bx_gzip_decode(&decoder, &input, 0, out, sizeof out, &chunk) == BX_INVALID);
+    other_zlib = 0;
+    size_t points = calls;
+    for (int end = 0; end < 2; ++end) {
+        chunk = input;
+        assert(bx_gzip_decode(&decoder, &input, end, out, sizeof out, &chunk) == BX_INVALID);
+        assert(!chunk.data && !chunk.len && calls == points && !live);
+        assert(input.data == bytes && input.len == sizeof bytes);
+    }
+    bx_gzip_decoder_free(&decoder);
+    assert(bx_gzip_decode(&decoder, &input, 1, out, sizeof out, &chunk) == BX_TRUNCATED);
+    bx_gzip_decoder_free(&decoder);
+    assert(!live);
+    puts("gzip: zlib version mismatch reported");
+}
+
 int main(void)
 {
     FILE *old = tmpfile(), *integers = tmpfile(), *decimals = tmpfile();
@@ -436,6 +471,7 @@ int main(void)
     inject_decimal();
     inject_columns();
     inject_gzip();
+    check_version();
     assert(!fclose(old) && !fclose(integers) && !fclose(decimals));
     puts("allocation failure tests passed");
     return 0;

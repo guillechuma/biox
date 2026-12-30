@@ -200,7 +200,8 @@ bx_gzip_source bx_gzip_source_init(int fd, void *buffer, size_t capacity);
    decoded bytes and must not overlap the compressed buffer. The reader
    returns decoded bytes before it reads again, so a chunk may be short.
    Interrupted reads (EINTR) are retried. Other read failures, including
-   EAGAIN from a nonblocking descriptor, return BX_IO and set errno. All statuses but BX_OK repeat, BX_IO with the same errno. */
+   EAGAIN from a nonblocking descriptor, return BX_IO and set errno. All
+   statuses but BX_OK repeat, BX_IO with the same errno. */
 bx_reader bx_gzip_reader(bx_gzip_source *source, void *scratch, size_t capacity);
 /* Frees the decoder. Does not close the descriptor. */
 void bx_gzip_source_free(bx_gzip_source *source);

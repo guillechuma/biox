@@ -101,8 +101,8 @@ limits, and an example where a nearby term would mean something different.
   concatenated. A member can be empty. Boundaries have no meaning in the
   output: a line can span members.
 - **BGZF** — gzip in which each member, called a block, records its own
-  compressed size in a `BC` extra subfield and decodes to at most 65,536 bytes. biox treats input with any such
-  member as BGZF.
+  compressed size in a `BC` extra subfield and decodes to at most 65,536
+  bytes. biox treats input with any such member as BGZF.
 - **Marker** — the empty BGZF block that must end BGZF input. Its absence
   means the input was cut. Plain gzip has no equivalent.
 - **Decoder** (`bx_gzip_decoder`) — turns compressed bytes from memory into

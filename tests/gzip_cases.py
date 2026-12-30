@@ -98,6 +98,8 @@ add("E", "full block", block(full) + marker, full)
 add("E", "full blocks", block(full) + block(full) + marker, full + full)
 add("E", "large members beside BGZF", member(long) + member(long, FEXTRA, subfield(b"BD", b"\1\0")) + bgzf,
     long + long + text)
+# The limit belongs to the block, not to every member of BGZF input.
+add("E", "large member after a block", block(text) + member(long[:200000]) + marker, text + long[:200000])
 add("C", "block one byte over", block(full + b"\n") + marker, full + b"\n")
 add("C", "second block one byte over", block(full) + block(full + b"\n") + marker, full + full + b"\n")
 add("C", "block far over", block(long) + marker, long)
