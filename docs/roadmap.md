@@ -30,7 +30,7 @@ calibrate after the audit, not pre-existing release thresholds.
 ## Next: compressed input
 
 The [compressed input milestone](milestones/002-compressed-streams.md) adds
-streaming gzip and BGZF, starting with research and a decision. Use the
+streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Use the
 [development workflow](workflow.md).
 
 Foundation hardening is closed. The [independent audit](audit/001-foundation.md)
@@ -70,6 +70,7 @@ support separate from general table and byte-stream semantics.
 - [011 — Projection round trips](decisions/011-projection-round-trips.md)
 - [012 — Floating-point environment](decisions/012-floating-point-environment.md)
 - [013 — CLI usage precedence](decisions/013-cli-usage-precedence.md)
+- [014 — Compressed input](decisions/014-compressed-input.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record
