@@ -1,22 +1,28 @@
 # Compressed input checkpoint
 
-**Revision:** `eb4dd2bccc9b470dae79ab6b66ddc4c8fd4d4ee6`. Where noted, compared
-with `d656511f2b9182620383bf6659b20137e3358f80`, from before the milestone.
+**Revision:** `eb4dd2bccc9b470dae79ab6b66ddc4c8fd4d4ee6`, except the runs of the
+N01 fix. Where noted, compared with
+`d656511f2b9182620383bf6659b20137e3358f80`, from before the milestone.
 Assessed 2026-12-30 for [C5](../milestones/002-compressed-streams.md#c5--checkpoint).
 
-**Recommendation: close the milestone after fixing one test (N01).** Every
-acceptance check for C3 and C4 holds with classic zlib where it was measured,
-and no new product defect was found. Native x86-64 is unmeasured. The
-maintainer decides.
+**Recommendation: close the milestone.** The acceptance checks for C3 and C4
+hold where they were measured, with one exception: `bx` starts about 0.02 ms
+slower on macOS, a cost that the maintainer accepted. No new product defect was
+found. The only test failure that emulation does not explain (N01) is fixed.
+Native x86-64 is unmeasured.
+
+**The rule for reopening libdeflate and threads fired.** On B BGZF, `stats`
+took 1.83× the wall time of the bgzip pipeline; ADR 014 had accepted 1.80×. I
+recommend deferring them anyway, for [the reasons below](#does-this-change-adr-014).
+The maintainer decides on both.
 
 | When | Condition |
 | --- | --- |
-| Before closing | Fix N01: `make test` fails where zlib-ng stands in for zlib, as on Fedora 45. |
 | Before a release | Run `make test`, `make sanitize` and `make fuzz` on a physical x86-64 host. |
 | When next touched | Fix or document the known `error_line` defect (below). |
 
-This is one run per cell by the session that wrote this report, not an
-independent review or a release certification.
+This is one run per cell by the session that wrote this report, not a release
+certification.
 
 ## Platforms
 
@@ -56,7 +62,7 @@ and Rocky Linux 9's package, with their patches.
 suite, `tests/cli_gzip.py`, closes stdin and expects a read error. Rosetta gives such
 a process its own program file as descriptor 0, so `bx inspect <&-` counts the
 bytes of `bx`. In the same container a C program without biox code found
-descriptor 0 open on itself, `wc -c <&-` printed a size, and `bx` at the base,
+descriptor 0 open on itself, `wc -c <&-` printed a size, and `bx` at `d656511`,
 which has no gzip code, behaved the same. On native ARM64 all of them reported
 a bad descriptor. Everything before that check passed. A scratch copy without
 the closed-stdin case then passed the rest, plain and sanitized, with every
@@ -72,7 +78,8 @@ memory thread, with no biox code in the trace. The documented command passes.
 
 <details><summary>Images</summary>
 
-- ARM64: Debian 13 (a local image with GCC 14, based on `debian:13`);
+- ARM64: Debian 13 (a local image with GCC 14, based on `debian:13`; it has no
+  digest, so this cell cannot be reproduced exactly);
   `ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f`;
   Debian 12 from `golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5`
 - x86-64: `ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09`;
@@ -83,14 +90,27 @@ memory thread, with no biox code in the trace. The documented command passes.
 
 ## Findings
 
-**N01 · Low · test only. `make test` fails with zlib-ng.** `tests/alloc.c:392`
-expects exactly three allocations and line 523 at least three: ours, then
-zlib's state and window. zlib-ng makes one allocation of 42,112 bytes instead
-of two totalling 39,928, so there are two. The library is not at fault: with
-those two counts changed in a scratch copy, every later suite passed up to (a),
-and the unchanged fuzz targets passed. Fedora 45 ships zlib-ng as its zlib, so
-this affects a Tier 1 target. Reproduce with `make test` on Fedora 45.
-**Action:** derive the expected count in the test instead of hard-coding it.
+**N01 · Low · test only · fixed. `make test` failed with zlib-ng.** At `eb4dd2b`,
+`tests/alloc.c` expected classic zlib's two allocations, 39,928 bytes.
+zlib-ng, which Fedora 45 ships as its zlib, makes one of 42,112. The library
+was not at fault: with the counts changed in a scratch copy, every later suite
+passed up to (a), and the unchanged fuzz targets passed.
+
+`694b9780373af506f259acaabc32136a79256a84` fixes the test. It inflates the same
+data directly to count zlib's allocations, and expects those plus the decoder's
+own state. In scratch copies it still failed when an allocation bypassed the
+decoder's hook, and passed when a wrapper merged zlib's two allocations into
+one. **It has not been run against real zlib-ng.** At that commit, from fresh
+exports and without warnings:
+
+| Target | Compiler | zlib | test | sanitize | Leak control |
+| --- | --- | --- | --- | --- | --- |
+| macOS ARM64 | Apple Clang 21.0.0 | 1.2.12 | pass | pass | not reported |
+| macOS ARM64 | Homebrew Clang 22.1.8 | 1.2.12 | not run | pass | reported |
+| Linux ARM64 | GCC 14.2.0 | 1.3.1 | pass | pass | reported |
+| Linux ARM64 | Clang 19.1.7 | 1.3.1 | pass | pass | reported |
+
+No product code changed, so the matrix above and fuzzing were not repeated.
 
 **Known, open, not fixed.** `bx_freq_read` and `bx_numeric_read` set
 `error_line` when a read fails, although `biox.h` says it is zero for errors
@@ -149,7 +169,8 @@ favors the pipeline. `~` is within the noise of a repeated gzip pipeline.
 - **Total CPU against gzip** is lower in every case: 2–23% on macOS and 34–72%
   on Linux, and up to 93% for tiny members. One macOS case is within noise.
 - **Total CPU against bgzip** depends on the data. On A it is 1–17% lower. On B
-  it is **7–26% higher on macOS and 23–44% higher on Linux**.
+  it is **7–26% higher on macOS and 23–44% higher on Linux**. For `stats` on
+  macOS it is 16% higher, against 12% in the C1 study.
 - **Memory:** `bx --gzip` peaks at 1.7–1.8 MiB on macOS and 1.5–1.8 on Linux. The pipeline needs two
   processes: 1.1–1.5 MiB for gzip, or 6.0 (macOS) and 2.0 (Linux) for bgzip,
   plus 1.3–1.8 for `bx`.
@@ -276,49 +297,75 @@ the lowest and highest ratios left out.
 | head, all of 16 MiB | 988.3 → 979.3 | 0.996 | 0.973–1.023 | 67.2 → 66.6 | 0.994 | 0.988–1.024 |
 | head, 10 lines | 2.2 → 2.2 | **1.022** | 0.954–1.021 | 0.3 → 0.3 | 1.095 | 0.868–1.242 |
 
-Fifteen rounds on macOS, 11 on Linux. No scan is slower beyond noise. The macOS
-10-line `head`, which is almost all startup, is just outside the band. In 300 further rounds it took 0.02 ms (1%)
-longer, and `--version` 0.01 ms, while the copy was 0.01 ms faster. Loading
+Fifteen rounds on macOS, 11 on Linux. The four scans show no slowdown. The
+10-line `head`, which is almost all startup, is above the band on macOS, so the
+rule claims a slowdown. I repeated it for 300 rounds. That makes the band of the
+plan, nearly the full range, too wide to decide anything (0.65–2.17), so I rely
+on the median per-round ratio with a bootstrap 95% interval:
+
+| 300 rounds, macOS | Wall, new / old | CPU, new / old | Wall, copy / old |
+| --- | --- | --- | --- |
+| `head -n 10` | 1.011 [1.006, 1.015] | 1.019 [1.016, 1.022] | 0.996 [0.992, 1.000] |
+| `--version` | 1.006 [1.001, 1.010] | 1.015 [1.010, 1.016] | 0.997 [0.994, 1.001] |
+
+**Startup is about 0.02 ms (1%) slower, distinguishable from noise.** Loading
 zlib is a likely cause, not a tested one.
+
+Peak RSS of plain `head` rose by about 0.11 MiB on Linux, from 1.21 to 1.32 MiB.
+Other plain scans, and all on macOS, stayed within 0.02 MiB.
 
 ## Acceptance checks for C3 and C4
 
-"Suites" are `make test` and `make sanitize` as in the platform table. They
-cover 2,285 gzip cases. Reviews ran before this checkpoint; only a test and
-documentation changed since.
+"Suites" are `make test` and `make sanitize`, with 2,285 gzip cases. They passed
+on macOS and Linux ARM64. On emulated x86-64 with classic zlib, everything up to
+the closed-stdin check (a) passed; the rest ran only in a scratch copy, and not
+with Clang 14. With zlib-ng the suites stopped at N01, so later ones ran only
+in scratch copies. The C4 review ran before this checkpoint; only
+a test and documentation changed since.
 
 | Check | Verdict | Evidence and scope |
 | --- | --- | --- |
-| Content | holds | Suites on every platform; both fuzz targets; 18 large outputs identical per host. |
+| Content | holds | Suites; both fuzz targets; 18 large outputs identical per host. |
 | Errors | holds | Suites: cuts at every byte, checksums, lengths, trailing bytes, marker, repeated errors. |
 | Failure behavior | holds | `tests/cli_gzip.py` for all eight commands, with reports silent. The README states the limits. |
 | Memory (G04) | holds | Flat RSS above; the same decoder allocations for 500,000 lines or 3,000 members. The C4 review confirmed that `bx` holds a whole 64 MiB line, as documented. |
-| Failure coverage (G08) | holds with classic zlib | 3 decoder and 146 `bx --gzip` allocation failures, each read, sanitizers, fuzzing. Not with zlib-ng until N01 is fixed. |
+| Failure coverage (G08) | holds with classic zlib | 3 decoder and 146 `bx --gzip` allocation failures, each read, sanitizers, fuzzing. The fixed test has not run with real zlib-ng. |
 | Latency (G03) | holds | Table above, macOS and Linux ARM64. |
-| Unchanged paths | holds | Table above; the C4 review found no difference in 17,695 random runs. Startup may cost 0.02 ms. |
+| Unchanged paths | **not met as written**, accepted | Results are identical, also in 17,695 random runs of the C4 review, and scans are not slower. Startup on macOS is about 0.02 ms (1%) slower, beyond noise. The maintainer accepted this cost on 2026-12-30. |
 
 G07: macOS ARM64 and Linux ARM64 pass. Linux x86-64 is unmeasured natively.
+Emulation does not explain N01: a physical host with zlib-ng would have met it.
 
 ## Does this change ADR 014?
 
-**Keep libdeflate and threads deferred, but the case for libdeflate is stronger
-than the ADR records.** Its figures against bgzip came from macOS only. The
-rule set before timing: reopen the question if, on macOS, the costs on B BGZF
-exceed those that the ADR accepted by more than noise.
+**The rule fixed before timing fired.** It reads: "The ADR's reasons are
+contradicted, and its deferrals should be reopened, if on macOS B BGZF the
+in-process cost exceeds what the ADR accepted by more than noise".
 
-- On macOS the costs are those that the ADR accepted: on B BGZF, CPU for
-  `inspect` is 1.26× that of bgzip (accepted 1.31×), and wall time for `stats`
-  1.68× that of gzip (1.7×) and 1.83× that of bgzip (1.8×). The last is over by 1.6%, against
-  noise of 1.4%. By the letter of the rule that reopens the
-  question; I read it as the same figure, since 1.8 was rounded.
-- On Linux ARM64, which the ADR did not measure, zlib costs more: up to 1.44×
-  the CPU and 2.09× the wall time of the bgzip pipeline.
+| B BGZF, `bx --gzip` against | Accepted | macOS | Linux ARM64 |
+| --- | ---: | ---: | ---: |
+| bgzip, `stats` wall | 1.80× | **1.83×** | **2.09×** |
+| bgzip, `inspect` CPU | 1.31× | 1.26× | **1.44×** |
+| gzip, `stats` wall | 1.7× | 1.68× | 0.86× |
+
+All nine macOS `stats` rounds were above 1.8 (1.805 to 1.882), and the excess of
+1.6% is outside the noise band of 0.970 to 1.014. The rule covers macOS, where
+the ADR's figures come from. On Linux the cost against bgzip is clearly higher:
+up to 2.09× the wall time and 1.44× the CPU.
+
+**Recommendation: keep libdeflate and threads deferred all the same.** This
+sets the rule's consequence aside, so it is for the maintainer to decide.
+
+- The macOS excess is small.
 - The ADR's trigger is a real workload limited by decoding. This is synthetic
-  data, and the pipeline remains available. In-process libdeflate and threads
-  were not measured here, or on Linux at all.
+  data, and no such workload is known.
+- `bgzip -dc | bx` is available to anyone who needs the speed.
+- libdeflate would add a second dependency and decode path. In-process
+  libdeflate and threads were not measured here, and never on Linux.
 
-If BGZF on Linux becomes a main workload, study libdeflate there first: it
-would save CPU as well as time, while threads save only time.
+The Linux figures are the stronger argument against deferral. If BGZF on Linux
+becomes a main workload, study libdeflate there first: it should save CPU as
+well as time, while threads save only time.
 
 ## Process record
 
@@ -345,7 +392,8 @@ Minutes. Waiting for the maintainer is not included.
 ## Unmeasured
 
 - Physical x86-64: every check, and all speed. A closed stdin on x86-64.
-- zlib-ng on ARM64 or without emulation, and its speed.
+- The fixed N01 test with real zlib-ng. zlib-ng on ARM64 or without emulation,
+  and its speed.
 - Apple Clang fuzzing and leak detection, Apple Clang 14, a macOS 12 runtime.
 - glibc 2.28 with this code (H06 covered the earlier code; the oldest here is
   2.34), and separate ARM64 Linux hardware.

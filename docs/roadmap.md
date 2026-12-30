@@ -33,7 +33,7 @@ The [compressed input milestone](milestones/002-compressed-streams.md) adds
 streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Use the
 [development workflow](workflow.md). Its
 [checkpoint assessment](audit/003-compressed-input-checkpoint.md) recommends
-closing it after one test fix; the maintainer has not decided yet.
+closing it; the maintainer has not decided yet.
 
 Foundation hardening is closed. The [independent audit](audit/001-foundation.md)
 assessed `c92a6bb`; the [milestone](milestones/001-foundation-hardening.md) set
