@@ -15,6 +15,7 @@
 /* 'E', 'T', 'C': the input ends with BX_EOF, BX_TRUNCATED or BX_CORRUPT.
    'A': any of them, but BX_EOF only with the right output.
    'L': a live pipe. All output must arrive while the producer keeps it open.
+   'O': the same for a BGZF block whose next byte of output is over the limit.
    'H': one huge line for the bx_lines cap. */
 typedef struct {
     char kind;
@@ -22,7 +23,7 @@ typedef struct {
     bx_slice input, plain;
 } test_case;
 
-static const size_t in_sizes[] = {1, 2, 7, 65536}, out_sizes[] = {1, 7, 65536};
+static const size_t in_sizes[] = {1, 2, 7, 65536}, out_sizes[] = {1, 7, 100000};
 
 static uint8_t *load(const char *path, size_t *len)
 {
@@ -108,7 +109,7 @@ static bx_status decode_memory(bx_slice input, size_t in, size_t out, int late_e
     return status;
 }
 
-static uint8_t compressed[65536], decoded[65536];
+static uint8_t compressed[65536], decoded[100000];
 
 typedef struct {
     bx_gzip_source source;
@@ -223,7 +224,7 @@ static void check_source(const test_case *t, int fd, size_t in, size_t out,
 static void check_case(const test_case *t)
 {
     bx_buf first = {0}, output = {0};
-    bx_status expected = decode_memory(t->input, 65536, 65536, 0, &first);
+    bx_status expected = decode_memory(t->input, 65536, 100000, 0, &first);
     expect(t, expected, bx_buf_view(&first));
     FILE *f = file_of(t->input);
     for (size_t i = 0; i < sizeof in_sizes / sizeof *in_sizes; ++i) {
@@ -276,6 +277,8 @@ static void check_live(const test_case *t)
                 assert(!memcmp(chunk.data, t->plain.data + total, chunk.len));
                 total += chunk.len;
             }
+            if (t->kind == 'O')
+                assert(bx_reader_next(reader, &chunk) == BX_CORRUPT && !chunk.len);
             bx_gzip_source_free(&o.source);
             assert(!close(fds[0]) && !close(fds[1]));
 
@@ -309,8 +312,10 @@ static void check_failures(const test_case *good)
     bx_slice chunk, input = good->input;
     int directory = open(".", O_RDONLY);
     assert(directory >= 0);
-    const struct { int fd, error; } bad[] = {{-1, EBADF}, {directory, EISDIR}};
-    for (size_t i = 0; i < 2; ++i) {
+    int empty[2]; /* a nonblocking pipe with nothing in it */
+    assert(!pipe(empty) && fcntl(empty[0], F_SETFL, O_NONBLOCK) != -1);
+    const struct { int fd, error; } bad[] = {{-1, EBADF}, {directory, EISDIR}, {empty[0], EAGAIN}};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         bx_reader *reader = start(&o, bad[i].fd, 16, 16);
         for (int repeat = 0; repeat < 2; ++repeat) {
             errno = 0;
@@ -319,7 +324,7 @@ static void check_failures(const test_case *good)
         }
         bx_gzip_source_free(&o.source);
     }
-    assert(!close(directory));
+    assert(!close(directory) && !close(empty[0]) && !close(empty[1]));
     assert(bx_reader_next(start(&o, 0, 0, 16), &chunk) == BX_INVALID);
     assert(bx_reader_next(start(&o, 0, 16, 0), &chunk) == BX_INVALID);
     o.source = bx_gzip_source_init(0, NULL, 16);
@@ -367,14 +372,14 @@ int main(int argc, char **argv)
             assert(t.kind == 'E');
             check_failures(&t);
         }
-        if (t.kind == 'L')
+        if (t.kind == 'L' || t.kind == 'O')
             check_live(&t);
         else if (t.kind == 'H')
             check_cap(&t);
         else
             check_case(&t);
     }
-    assert(seen['E'] && seen['T'] && seen['C'] && seen['A'] && seen['L'] && seen['H']);
+    assert(seen['E'] && seen['T'] && seen['C'] && seen['A'] && seen['L'] && seen['O'] && seen['H']);
     free(data);
     printf("gzip: %zu cases passed (%u complete, %u truncated, %u corrupt, %u live)\n",
            count, seen['E'], seen['T'], seen['C'], seen['L']);

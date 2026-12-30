@@ -7,7 +7,7 @@
 #include <string.h>
 #include <zlib.h>
 
-enum { LIMIT = 1 << 16 };
+enum { BLOCK = 1 << 16, LIMIT = BLOCK + 4096 };
 
 /* BX_OK means that decoding stopped at LIMIT bytes of output. */
 typedef struct {
@@ -47,9 +47,11 @@ static void decode(bx_slice input, size_t in, size_t out, uint32_t seed, result 
 }
 
 /* zlib's gzip mode, member by member. Returns whether all input was accepted.
-   Sets extra if a member has an extra field, where the rules differ. */
-static int reference(bx_slice input, result *r, int *extra)
+   Sets extra if a member has an extra field, where the rules differ, and over
+   if one with just a BC subfield decodes to more than a BGZF block may hold. */
+static int reference(bx_slice input, result *r, int *extra, int *over)
 {
+    static const uint8_t bc[] = {6, 0, 'B', 'C', 2, 0};
     z_stream z = {0};
     assert(inflateInit2(&z, MAX_WBITS + 16) == Z_OK);
     int status = Z_STREAM_END;
@@ -59,12 +61,16 @@ static int reference(bx_slice input, result *r, int *extra)
     if (!input.len)
         status = Z_DATA_ERROR;
     while (status == Z_STREAM_END && z.avail_in && r->len < LIMIT) {
-        *extra |= z.avail_in > 3 && z.next_in[3] & 4;
+        size_t before = r->len;
+        int has_extra = z.avail_in > 3 && z.next_in[3] & 4;
+        int bgzf = has_extra && z.avail_in > 18 && !memcmp(z.next_in + 10, bc, sizeof bc);
+        *extra |= has_extra;
         assert(inflateReset(&z) == Z_OK);
         z.next_out = r->data + r->len;
         z.avail_out = (uInt)(LIMIT - r->len);
         status = inflate(&z, Z_NO_FLUSH);
         r->len = LIMIT - z.avail_out;
+        *over |= bgzf && r->len - before > BLOCK;
     }
     inflateEnd(&z);
     return status == Z_STREAM_END && !z.avail_in;
@@ -142,7 +148,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     assert(same(&whole, &other));
     decode(input, 1 + seed % 64, 1 + (seed >> 6) % 512, seed, &other);
     assert(same(&whole, &other));
-    int extra = 0, accepted = reference(input, &other, &extra);
+    int extra = 0, over = 0, accepted = reference(input, &other, &extra, &over);
+    if (over)
+        assert(whole.status == BX_CORRUPT);
     if (whole.len < LIMIT && other.len < LIMIT) {
         assert(whole.status == BX_EOF || whole.status == BX_TRUNCATED || whole.status == BX_CORRUPT);
         if (whole.status == BX_EOF)

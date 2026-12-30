@@ -91,6 +91,18 @@ add("E", "BGZF with other fields", block(text, 0, subfield(b"aa", b"1"), subfiel
 add("E", "BGZF table", b"".join(block(table[i:i + 65280]) for i in range(0, len(table), 65280)) + marker, table)
 add("E", "plain then BGZF", one + bgzf, text + text)
 
+# A BGZF block holds at most 64 KiB of output. Other members have no limit.
+full = (b"0123456789abcde\n" * 4097)[:65536]
+long = b"line\n" * 1000000
+add("E", "full block", block(full) + marker, full)
+add("E", "full blocks", block(full) + block(full) + marker, full + full)
+add("E", "large members beside BGZF", member(long) + member(long, FEXTRA, subfield(b"BD", b"\1\0")) + bgzf,
+    long + long + text)
+add("C", "block one byte over", block(full + b"\n") + marker, full + b"\n")
+add("C", "second block one byte over", block(full) + block(full + b"\n") + marker, full + full + b"\n")
+add("C", "block far over", block(long) + marker, long)
+add("T", "full block cut before its end", block(full)[:-9], full)
+
 # Wrong endings.
 add("T", "no bytes", b"")
 add("T", "BGZF without marker", bgzf[:-len(marker)], text)
@@ -100,6 +112,9 @@ add("T", "plain then BGZF without marker", one + block(text), text + text)
 for name, data, plain in [("plain", one, text), ("BGZF", bgzf, text)]:
     for tail in [b"\0", b"\0" * 512, b"\n", b"junk", b"\x1f\x8c", one[:2] + b"\0"]:
         add("C", f"{name} then {tail[:4]!r}", data + tail, plain)
+    # The start of a header cannot be told from a cut member.
+    for n in [1, 3, 10]:
+        add("T", f"{name} then {n} header bytes", data + one[:n], plain)
 
 # Cut at every byte. Only plain input cut between members is complete.
 small = [b"a\tb\n1\t2\n", b"", b"3\t4\n" * 9, b"tail"]
@@ -156,9 +171,17 @@ add("L", "sync-flushed open member", flushed.compress(text[:-10]) + flushed.flus
 flushed = zlib.compressobj(9, zlib.DEFLATED, 31)
 run = b"y" * 200000 + b"\n" + b"z\n" * 50000
 add("L", "much held output", flushed.compress(run) + flushed.flush(zlib.Z_SYNC_FLUSH), run)
+# Unlike a sync flush, a partial one ends in few bits, all of which zlib takes
+# at once. It then holds output with no input left to prompt another call.
+flushed = zlib.compressobj(9, zlib.DEFLATED, 31)
+run = b"y" * 5000 + b"\n"
+add("L", "held output without input", flushed.compress(run) + flushed.flush(zlib.Z_PARTIAL_FLUSH), run)
 add("L", "complete member", gzip.compress(text[:-10]), text[:-10])
 add("L", "complete block", block(text[:-10]), text[:-10])
 add("L", "next header started", gzip.compress(text[:-10]) + one[:5], text[:-10])
+flushed = zlib.compressobj(9, zlib.DEFLATED, -15)
+add("O", "open block over the limit", block(b"")[:18] + flushed.compress(full * 9) +
+    flushed.flush(zlib.Z_SYNC_FLUSH), full)
 huge = zlib.compressobj(9, zlib.DEFLATED, 31)
 add("H", "64 MiB line", b"".join(huge.compress(b"x" * (1 << 20)) for _ in range(64)) + huge.flush())
 

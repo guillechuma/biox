@@ -15,6 +15,8 @@
 /* HEADER_CRC follows every stage that it covers. */
 enum stage { FIXED, EXTRA_LENGTH, SUBFIELD, SUBFIELD_DATA, NAME, COMMENT, HEADER_CRC, BODY, TRAILER };
 
+enum { MAX_BLOCK = 65536 }; /* output of one BGZF block */
+
 enum { FHCRC = 2, FEXTRA = 4, FNAME = 8, FCOMMENT = 16, RESERVED = 0xe0 };
 
 struct bx_gzip_state {
@@ -181,12 +183,22 @@ static bx_status frame(struct bx_gzip_state *s, uint8_t byte)
 }
 
 /* zlib may hold output that did not fit last time, so call it even without
-   input. It consumes all input or fills out, up to its unsigned int counters. */
+   input. It consumes all input or fills out, up to its unsigned int counters.
+   A BGZF block gets only the room it has left. Once full, it gets one spare
+   byte: that finds the end of its data, or output over the limit. */
 static bx_status body(struct bx_gzip_state *s, bx_slice *input,
                       uint8_t *out, size_t capacity, bx_slice *chunk)
 {
     uInt in = input->len < UINT_MAX ? (uInt)input->len : UINT_MAX;
     uInt room = capacity < UINT_MAX ? (uInt)capacity : UINT_MAX;
+    uint8_t spare;
+    int full = s->block_size && s->length == MAX_BLOCK;
+    if (full) {
+        out = &spare;
+        room = 1;
+    } else if (s->block_size && room > MAX_BLOCK - s->length) {
+        room = MAX_BLOCK - s->length;
+    }
     s->z.next_in = input->data;
     s->z.avail_in = in;
     s->z.next_out = out;
@@ -199,6 +211,8 @@ static bx_status body(struct bx_gzip_state *s, bx_slice *input,
         input->len -= in;
         s->size += in;
     }
+    if (full && room)
+        return BX_CORRUPT;
     if (result == Z_STREAM_END)
         enter(s, TRAILER, 8);
     if (room) {

@@ -135,12 +135,17 @@ bx_status bx_reader_next(bx_reader *reader, bx_slice *chunk);
 bx_status bx_write(FILE *out, bx_slice bytes);
 
 /* Gzip and BGZF input (ADR 014). Programs that call these functions link with
-   -lz; others need not. BX_TRUNCATED: the input is empty, ends inside a
-   member, or is BGZF (any member has a BC extra subfield of length 2) whose
-   last member is not an empty BGZF block. BX_CORRUPT: anything else that is
-   not a sequence of complete members, including bytes after the last one,
-   even zeros. Plain gzip cut exactly between members is a valid file and
-   cannot be detected.
+   -lz; others need not. A member with a BC extra subfield of length 2 is a
+   BGZF block and makes the whole input BGZF.
+   BX_TRUNCATED: the input is empty, ends inside a member, or is BGZF whose
+   last member is not an empty block. Bytes after the last member that begin a
+   gzip header and then stop count as a cut member.
+   BX_CORRUPT: anything else that is not a sequence of complete members. This
+   includes other bytes after the last one, even zeros; a BGZF block that
+   decodes to more than 65,536 bytes; an extra field that does not divide into
+   subfields; and BC subfields that disagree.
+   Plain gzip cut exactly between members is a valid file and cannot be
+   detected.
 
    Unverified output: a member's checksum follows its data, so output can
    precede an error. Trust it only after BX_EOF.
@@ -165,8 +170,10 @@ typedef struct {
    input or set end.
    BX_EOF: every member was verified and end was set.
    Any other status, BX_NOMEM included, is terminal like BX_EOF: it repeats
-   and clears chunk. Only BX_INVALID for an empty out or a NULL nonempty input
-   changes nothing and can be retried. */
+   and clears chunk. BX_INVALID has two causes. For an empty out or a NULL
+   nonempty input it changes nothing: retry with valid arguments. With valid
+   arguments, the zlib found at run time does not match the header biox was
+   built with; that is terminal, on the first call. */
 bx_status bx_gzip_decode(bx_gzip_decoder *decoder, bx_slice *input, int end,
                          void *out, size_t capacity, bx_slice *chunk);
 /* Release and reset, ready for a new input. */
@@ -192,8 +199,8 @@ bx_gzip_source bx_gzip_source_init(int fd, void *buffer, size_t capacity);
 /* The source must stay in place and outlive the reader. Scratch receives
    decoded bytes and must not overlap the compressed buffer. The reader
    returns decoded bytes before it reads again, so a chunk may be short.
-   Interrupted reads (EINTR) are retried. Other read failures return BX_IO
-   and set errno. All statuses but BX_OK repeat, BX_IO with the same errno. */
+   Interrupted reads (EINTR) are retried. Other read failures, including
+   EAGAIN from a nonblocking descriptor, return BX_IO and set errno. All statuses but BX_OK repeat, BX_IO with the same errno. */
 bx_reader bx_gzip_reader(bx_gzip_source *source, void *scratch, size_t capacity);
 /* Frees the decoder. Does not close the descriptor. */
 void bx_gzip_source_free(bx_gzip_source *source);

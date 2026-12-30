@@ -14,12 +14,26 @@ error.
 | --- | --- |
 | One or more complete members, including empty ones | Decoded in order |
 | Ends inside a member; zero bytes long; BGZF without its final marker | `BX_TRUNCATED` |
-| Bad header, data, checksum, length or BGZF block size; any bytes after the last member, including zeros; not gzip | `BX_CORRUPT` |
+| Bytes after the last member that begin a gzip header and then stop | `BX_TRUNCATED`: they cannot be told from a cut member |
+| Bad header, data, checksum, length or BGZF block size; any other bytes after the last member, including zeros; not gzip | `BX_CORRUPT` |
+| BGZF block that decodes to more than 65,536 bytes | `BX_CORRUPT` once the limit is passed |
+| Extra field that does not divide into subfields, or `BC` subfields that disagree | `BX_CORRUPT` |
 | Plain gzip cut exactly between members | Accepted: it is a valid file. Document this gap. |
 
 A member with a `BC` extra subfield of length 2 makes the whole input BGZF.
 The last member must then be an empty BGZF block. So plain gzip appended to
 BGZF is `BX_TRUNCATED`. Any empty BGZF block serves as the marker.
+
+**Clarified after C3 review** (maintainer, 2026-12-30). The block limit, both
+extra-field rules and the header-start rule above were added. gzip and bgzip
+accept an extra field that does not divide into subfields. We start strict,
+because accepting more later is compatible. Also accepted as implemented:
+
+- Reserved header flags and the optional header checksum are checked.
+- Reads interrupted by a signal (`EINTR`) are retried. A nonblocking
+  descriptor with no data fails with `BX_IO`.
+- The source hook in `bx_reader` is public.
+- Compilation fails if `zlib.h` is older than 1.2.11.
 
 ## Library
 
@@ -94,7 +108,8 @@ nothing on failure; `head`, `select` and `filter` may have written rows.
 
 ## Consequences and migration
 
-- Building biox needs zlib 1.2.11 or later with its header; `bx` links it.
+- Building biox needs zlib 1.2.11 or later with its header. `bx` links it
+  from C4, when it first uses it, not yet.
   C programs need `-lz` only if they use gzip. This was measured with the
   static archive on macOS; C3 tests it on every platform it builds on.
 - `bx_reader` grows. Recompile callers and create readers with

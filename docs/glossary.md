@@ -36,7 +36,8 @@ limits, and an example where a nearby term would mean something different.
 - **Stream** — ordered bytes, not necessarily seekable. The caller closes it.
 - **Chunk** — one read from a reader, borrowed until its next read. Boundaries
   have no meaning in the input format. Block reads may wait for a full chunk
-  or EOF on a pipe; use `bx_head` for early termination on live input.
+  or EOF on a pipe. For early termination on live input use `bx_head`, or
+  `bx_reader_head` with a gzip source, which returns what it has.
 - **Reader source** — a function and context that supply a reader's chunks in
   place of a `FILE`. The reader borrows the context, which must outlive it.
 - **Newline** — one LF byte. CRLF contributes one newline.
@@ -100,7 +101,7 @@ limits, and an example where a nearby term would mean something different.
   concatenated. A member can be empty. Boundaries have no meaning in the
   output: a line can span members.
 - **BGZF** — gzip in which each member, called a block, records its own
-  compressed size in a `BC` extra subfield. biox treats input with any such
+  compressed size in a `BC` extra subfield and decodes to at most 65,536 bytes. biox treats input with any such
   member as BGZF.
 - **Marker** — the empty BGZF block that must end BGZF input. Its absence
   means the input was cut. Plain gzip has no equivalent.
@@ -110,7 +111,8 @@ limits, and an example where a nearby term would mean something different.
   and compressed buffer. It is a reader source.
 - **Truncated** — more input was required: it was empty, stopped inside a
   member or lacked the BGZF marker. **Corrupt** — the bytes present are
-  wrong, including any that follow the last member.
+  wrong, including any that follow the last member, unless they begin another
+  gzip header: that is a cut member.
 
 ## Numeric summaries
 

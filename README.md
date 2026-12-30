@@ -453,8 +453,9 @@ place and outlive its reader. Free it after the reader's last use.
 
 - **`BX_TRUNCATED`:** the input is empty or ends inside a member, or BGZF
   lacks its final empty block. One BGZF block makes the whole input BGZF.
-- **`BX_CORRUPT`:** any other damage, input that is not gzip, or any bytes
-  after the last member, even zeros.
+- **`BX_CORRUPT`:** any other damage, input that is not gzip, a BGZF block that
+  decodes to more than 64 KiB, or bytes after the last member, even zeros.
+  Only bytes that begin another gzip header count as truncated instead.
 - **Not detectable:** plain gzip cut exactly between members is a valid file.
 - **Trust results only after `BX_EOF`.** A checksum follows its data, so
   bytes can arrive before an error. Operations that return a result, such as
@@ -483,7 +484,9 @@ if (status != BX_EOF)
 ```
 
 The `1` says that no input follows. When input arrives in pieces, pass 0 and
-call again until the chunk is empty, then supply the next piece.
+call again until the chunk is empty, then supply the next piece. Pass 1 with
+the last piece, or with an empty input afterwards. Without it you never get
+`BX_EOF` or `BX_TRUNCATED`, so a cut file goes unnoticed.
 
 ## Iterate over lines
 
