@@ -1,12 +1,12 @@
 ---
-description: Implement one approved biox hardening task in its assigned worktree
+description: Implement one approved biox task in its assigned worktree
 argument-hint: "<task> <base-sha> [candidate-commit]"
 ---
 You are the implementer. Task: $1. Base: $2. Commit permission: ${3:-none}.
 
 Check git status, HEAD and branch first. Read AGENTS.md, docs/workflow.md,
-the matching section in docs/milestones/001-foundation-hardening.md and
-the linked audit finding. Stop and ask if arguments are missing or unclear,
+the matching section in the docs/milestones file (C tasks: 002, H tasks:
+001) and any linked audit finding or decision. Stop and ask if arguments are missing or unclear,
 the task is not approved, the tree is dirty, HEAD differs from the base,
 or this is not the assigned task branch in a separate worktree.
 

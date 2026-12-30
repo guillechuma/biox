@@ -27,13 +27,16 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
-## Next: foundation hardening
+## Next: compressed input
 
-The [independent audit](audit/001-foundation.md) assessed `c92a6bb`.
-Keep it as a snapshot. Follow the scope and acceptance criteria in the
-[hardening milestone](milestones/001-foundation-hardening.md), using the
-[development workflow](workflow.md). Reassess the evidence before expanding
-features. Start Tier 1 verification during hardening, not at packaging time.
+The [compressed input milestone](milestones/002-compressed-streams.md) adds
+streaming gzip and BGZF, starting with research and a decision. Use the
+[development workflow](workflow.md).
+
+Foundation hardening is closed. The [independent audit](audit/001-foundation.md)
+assessed `c92a6bb`; the [milestone](milestones/001-foundation-hardening.md) set
+its scope; the [reassessment](audit/002-foundation-reassessment.md) lists the
+conditions that still apply to new features and releases.
 
 ## Engineering phases
 
@@ -48,7 +51,7 @@ These phases can overlap; the milestone defines the immediate scope.
 | Features | Choose the next user-driven capability after reviewing readiness. | Specify the library contract, resource bounds, CLI semantics and tests before implementation. |
 
 Candidates for later work include sorting with explicit memory limits,
-compressed streams, format identification and metadata, and language
+format identification and metadata, and language
 bindings. None requires a new framework by default. Keep biological format
 support separate from general table and byte-stream semantics.
 
