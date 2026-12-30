@@ -358,6 +358,47 @@ static FILE *compressed_lines(size_t lines, size_t members)
     return f;
 }
 
+static size_t zlib_calls, zlib_bytes; /* set by inflate_directly */
+
+static voidpf count_alloc(voidpf opaque, uInt items, uInt size)
+{
+    (void)opaque;
+    ++zlib_calls;
+    zlib_bytes += (size_t)items * size;
+    return calloc(items, size);
+}
+
+static void count_free(voidpf opaque, voidpf address)
+{
+    (void)opaque;
+    free(address);
+}
+
+/* Count what zlib itself allocates for the first member, whose header must have
+   no optional fields. Classic zlib allocates twice and zlib-ng once. The
+   library's own count would hide an allocation that bypasses its hook. Use raw
+   data as the library does: in gzip mode zlib may not need its window. */
+static void inflate_directly(FILE *in)
+{
+    uint8_t buffer[100], out[4096];
+    z_stream z = {.zalloc = count_alloc, .zfree = count_free};
+    int status = Z_OK;
+    assert(!fseeko(in, 10, SEEK_SET));
+    zlib_calls = zlib_bytes = 0;
+    assert(inflateInit2(&z, -MAX_WBITS) == Z_OK);
+    while (status != Z_STREAM_END) {
+        if (!z.avail_in) {
+            z.next_in = buffer;
+            z.avail_in = (uInt)fread(buffer, 1, sizeof buffer, in);
+        }
+        z.next_out = out;
+        z.avail_out = sizeof out;
+        status = inflate(&z, Z_NO_FLUSH);
+        assert(status == Z_OK || status == Z_STREAM_END);
+    }
+    assert(inflateEnd(&z) == Z_OK && zlib_calls);
+}
+
 /* A failure must repeat without another read or allocation. */
 static bx_status scan_gzip(FILE *in, bx_stats *stats)
 {
@@ -387,9 +428,11 @@ static void inject_gzip(void)
     const size_t lines = 2000;
     FILE *in = compressed_lines(lines, 2);
     bx_stats stats = {0};
+    inflate_directly(in);
     assert(scan_gzip(in, &stats) == BX_OK && stats.newlines == 2 * lines);
     const size_t points = calls, total = reads, memory = zeroed;
-    assert(points == 3 && total > 3); /* our state, then zlib's state and window */
+    assert(points == 1 + zlib_calls && memory > zlib_bytes); /* our state, then zlib's */
+    assert(total > 3);
     for (size_t n = 1; n <= points; ++n) {
         stats = (bx_stats){.bytes = 42};
         fail_at = n;
@@ -519,8 +562,10 @@ static void inject_cli(const char *path, off_t size)
         int partial = !strcmp(command[0], "head") || !strcmp(command[0], "filter") ||
                       !strcmp(command[0], "select");
         assert(run_cli(command, path, from_stdin, expected, err) == 0 && *expected && !*err);
-        const size_t points = calls, total = reads;
-        assert(points >= 3 && total == 2);
+        const size_t points = calls, total = reads, decoder = 1 + zlib_calls;
+        /* Only these two allocate nothing but the decoder. */
+        int bare = !strcmp(command[0], "inspect") || !strcmp(command[0], "head");
+        assert((bare ? points == decoder : points > decoder) && total == 2);
         for (size_t n = 1; n <= points; ++n) {
             fail_at = n;
             assert(run_cli(command, path, from_stdin, out, err) == 1 && calls >= n);
@@ -574,7 +619,9 @@ static void check_cli(void)
     FILE *f = fopen(path, "rb");
     assert(f && !fseeko(f, 0, SEEK_END));
     off_t size = ftello(f);
-    assert(size > 0 && !fclose(f));
+    assert(size > 0);
+    inflate_directly(f);
+    assert(!fclose(f));
     inject_cli(path, size);
     assert(!unlink(path));
     assert(signal(SIGABRT, SIG_DFL) != SIG_ERR);

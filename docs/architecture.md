@@ -69,9 +69,10 @@ opened, or of stdin, before anything reads from that stream. Both compressed
 statuses are reported in one place, ahead of row diagnostics: a failed read is
 not an error in a row, even where an operation has set a line number.
 
-**Memory.** The decoder makes three allocations: its own state, zlib's state
-and zlib's 32 KiB window. They total 40,104 bytes on the 64-bit systems
-tested and are reused for every member.
+**Memory.** The decoder allocates its own state and whatever zlib needs, and
+reuses both for every member. Classic zlib allocates its state and a 32 KiB
+window: three allocations and 40,104 bytes in all on the 64-bit systems tested.
+zlib-ng 2.3.3 combines its two: two allocations and 42,288 bytes.
 
 ## Table data flow
 
