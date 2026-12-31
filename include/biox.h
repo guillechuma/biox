@@ -485,7 +485,8 @@ uint64_t bx_stats_lines(const bx_stats *stats);
 bx_status bx_inspect(bx_reader *reader, bx_stats *result);
 /* Copy up to this many lines, stopping exactly after the last LF. Returns
    without waiting for more input on a live FILE. Other threads cannot use in
-   during the call, or out from the first byte of a line to its last. */
+   during the call, or out from the first byte of a line to its last. Locks in,
+   then out: a thread that holds out must not wait for in. */
 bx_status bx_head(FILE *in, FILE *out, uint64_t lines);
 /* The same for any reader, such as gzip. Writes whole chunks up to the last
    requested LF and buffers no lines. Discards the rest of that chunk and does
