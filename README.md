@@ -215,8 +215,8 @@ A column is a 1-based position, or a name with `--header`. `-d`, `--missing` and
   row has none and another row now follows it.
 - **Errors.** All input is read and checked before the first row is written. A bad
   number, an uneven row or an unknown column therefore gives exit 3 and no
-  output. Only a failure of the output or of temporary storage can follow
-  partial output.
+  output. Later failures give exit 4: writing the output or using temporary
+  storage can fail after partial output, and closing the input after all of it.
 
 **When to use it instead of `sort`.** `sort` accepts `abc` as a number and a column
 that does not exist, with exit 0. It has no option to keep a header first, and
@@ -246,6 +246,8 @@ remove duplicates, or for lines that are not a table.
   can open them and they have no name, so nothing remains after a failure or a
   kill, except possibly one empty file. For sensitive data, choose a directory
   on suitable storage.
+
+If `--memory` or `--temp-dir` is repeated, the last one counts.
 
 In C, use [`bx_sort`](#sort-a-table).
 

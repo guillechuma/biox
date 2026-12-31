@@ -70,14 +70,10 @@ void cli_sort_free(cli_sort *sort)
     *sort = (cli_sort){0};
 }
 
-int cli_sort_limit_error(const char *source, uint64_t line, int long_row)
+int cli_sort_limit_error(const char *source, uint64_t line)
 {
-    if (long_row)
-        fprintf(stderr, "bx: %s: line %" PRIu64 ": row too long for the memory limit; "
-                "use a larger --memory\n", source, line + 1);
-    else
-        fprintf(stderr, "bx: %s: line %" PRIu64 ": rows no longer fit in the memory limit; "
-                "use a larger --memory\n", source, line);
+    fprintf(stderr, "bx: %s: line %" PRIu64 ": row too long for the memory limit; "
+            "use a larger --memory\n", source, line + 1);
     return 1;
 }
 
@@ -93,10 +89,11 @@ int cli_sort_check_open(FILE *out)
     return fcntl(fileno(out), F_GETFD) == -1 ? -1 : 0;
 }
 
-/* Some file systems report a failed write only when a descriptor is closed.
-   Any copy will do. If there is none to be had, the flush has to be enough. */
-int cli_sort_check_close(FILE *out)
+/* Some file systems report a failed write only when the file is closed. That
+   can take the last reference to it, so closing a duplicate is not enough. If
+   another process still has the file open, bx cannot see such an error.
+   After EINTR the descriptor is released all the same. */
+int cli_sort_close(FILE *out)
 {
-    int copy = dup(fileno(out));
-    return copy >= 0 && close(copy) && errno != EINTR ? -1 : 0;
+    return close(fileno(out)) && errno != EINTR ? -1 : 0;
 }

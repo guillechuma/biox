@@ -24,6 +24,7 @@
 
 static size_t calls, fail_at, live; /* fail_at zero never fails */
 static size_t zeroed;               /* bytes requested from calloc */
+static size_t largest;              /* request to malloc */
 
 static int refuse(void)
 {
@@ -43,6 +44,8 @@ ssize_t test_read(int fd, void *data, size_t size);
 
 void *test_malloc(size_t size)
 {
+    if (size > largest)
+        largest = size;
     void *p = refuse() ? NULL : malloc(size);
     live += p != NULL;
     return p;
@@ -98,13 +101,17 @@ ssize_t test_read(int fd, void *data, size_t size)
     return read(fd, data, size);
 }
 
-/* As a file system that reports a failed write only on close. */
-static int bad_close;
+/* As a file system that reports a failed write only on the last close of the
+   file. Closing a duplicate of stdout reports nothing. */
+static int bad_close, stdout_closed;
 int test_close(int fd);
 
 int test_close(int fd)
 {
     assert(!close(fd));
+    if (fd != STDOUT_FILENO)
+        return 0;
+    stdout_closed = 1;
     errno = bad_close;
     return bad_close ? -1 : 0;
 }
@@ -553,14 +560,21 @@ static int run_cli(const char *const command[8], const char *path, int from_stdi
     }
     int unused = dup(0);
     assert(!close(unused));
-    calls = reads = 0;
+    calls = reads = largest = 0;
+    stdout_closed = 0;
     int code = bx_cli_main(argc, argv);
     fflush(stdout);
+    int closed = fcntl(1, F_GETFD) == -1;
+    if (closed)
+        assert(dup2(saved[1], 1) == 1);
     int input = fcntl(0, F_GETFD), next = dup(1);
     for (int fd = 0; fd < 3; ++fd)
         assert(dup2(saved[fd], fd) == fd && !close(saved[fd]));
     assert(!close(next));
     assert(input != -1 && next == unused && !live);
+    /* Only a sort closes stdout, and always if it succeeds. */
+    int sort = !strcmp(command[0], "sort");
+    assert(closed == stdout_closed && (closed ? sort : !sort || code));
     assert(!fclose(files[0]));
     capture(files[1], out);
     capture(files[2], err);
@@ -579,6 +593,8 @@ static void inject_cli(const char *path, off_t size)
                       !strcmp(command[0], "select");
         assert(run_cli(command, path, from_stdin, expected, err) == 0 && *expected && !*err);
         const size_t points = calls, total = reads, decoder = 1 + zlib_calls;
+        int sort = !strcmp(command[0], "sort");
+        assert(!sort || largest == (size_t)256 << 20); /* the default --memory */
         /* Only these two allocate nothing but the decoder. */
         int bare = !strcmp(command[0], "inspect") || !strcmp(command[0], "head");
         assert((bare ? points == decoder : points > decoder) && total == 2);
@@ -607,8 +623,6 @@ static void inject_cli(const char *path, off_t size)
         assert(!strcmp(err, "bx: zlib does not match the version bx was built with\n"));
         other_zlib = 0;
 
-        /* Only sort asks whether stdout can be closed. */
-        int sort = !strcmp(command[0], "sort");
         bad_close = EIO;
         assert(run_cli(command, path, from_stdin, out, err) == (sort ? 4 : 0));
         assert(!strcmp(out, expected));

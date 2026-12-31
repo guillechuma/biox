@@ -24,12 +24,13 @@ void cli_sort_free(cli_sort *sort);
 
 /* A row over the limit, or temporary storage. Return the exit code.
    line is the last one that was read completely. */
-int cli_sort_limit_error(const char *source, uint64_t line, int long_row);
+int cli_sort_limit_error(const char *source, uint64_t line);
 int cli_sort_temp_error(const char *dir, int err);
 
-/* Descriptor checks for a stream that is about to be written, and for one that
-   was flushed. Both leave it open and return 0, or -1 with errno. */
+/* Whether a stream has an open descriptor: 0, or -1 with errno. */
 int cli_sort_check_open(FILE *out);
-int cli_sort_check_close(FILE *out);
+/* Close the descriptor of a flushed stream, which nothing may use afterwards.
+   Returns 0, or -1 with errno. */
+int cli_sort_close(FILE *out);
 
 #endif

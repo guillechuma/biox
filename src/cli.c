@@ -422,8 +422,9 @@ static int run(int argc, char **argv, cli_sort *sorting)
                     source, error_line, column);
         return 3;
     }
+    /* Only a long row: rows that do not fit go to temporary files. */
     if (status == BX_LIMIT && sort)
-        return cli_sort_limit_error(source, info.line, input_status == BX_LIMIT);
+        return cli_sort_limit_error(source, info.line);
     if (status == BX_TEMP)
         return cli_sort_temp_error(sorting->temp_dir, saved);
     if (status == BX_IO) {
@@ -462,7 +463,8 @@ static int run(int argc, char **argv, cli_sort *sorting)
         bx_freq_free(&counts);
     }
     int code = finish(json);
-    if (!code && sort && cli_sort_check_close(stdout))
+    /* Nothing may write to stdout after this. */
+    if (!code && sort && cli_sort_close(stdout))
         return io_error("write stdout", "stdout", errno, 0);
     return code;
 }

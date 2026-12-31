@@ -213,8 +213,10 @@ like the number, and then what rounding lost. This orders like `bx_compare`.
 - If stdout is closed, `bx sort` stops before opening anything. A temporary file
   would otherwise get descriptor 1, and the output would overwrite it. C callers
   must also pass an open stream.
-- After the flush it closes a copy of the descriptor, because some file systems
-  report a failed write only then. Other commands only flush.
+- Its last step on success is to close stdout, because some file systems report a
+  failed write only then. A duplicate would not do: macOS closes the file only
+  with its last reference. For the same reason, if another process still has the
+  file open, no check in `bx` can see such an error. Other commands only flush.
 
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
 compile it with a smaller minimum, run list and buffers, because filling a list

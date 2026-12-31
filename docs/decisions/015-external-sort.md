@@ -99,6 +99,14 @@ Output is bytes, so there is no `--json`, as with `select` and `filter`.
 | 3 | Bad number, uneven row, missing column, bad header, damaged gzip |
 | 4 | Input, output or temporary storage, saying which |
 
+Settled in S4:
+
+- **Closed stdout** is exit 4 before the input is opened, even if there would be
+  no output. A temporary file could otherwise take its descriptor.
+- **Closing stdout** is the last step on success, and a failure is exit 4. Some
+  file systems report a failed write only then. If another process still has the
+  file open, `bx` cannot see such an error.
+
 ## Implementation
 
 - Own merge sort over an index entry with an 8-byte prefix of the first key.

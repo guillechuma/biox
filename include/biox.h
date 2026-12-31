@@ -336,6 +336,8 @@ typedef struct {
    text too. Bytes do not change, except that a last input row without a line
    ending gets LF if another row now follows it, or CRLF if it ends in CR.
    Borrows everything and frees all it allocated. Caller flushes/closes out.
+   The descriptor of out must be open: a temporary file could otherwise get the
+   same number and be overwritten.
 
    Memory: one block of options->memory bytes holds rows, keys, buffers and all
    bookkeeping. Pages are used only as rows arrive. Each row takes its length
