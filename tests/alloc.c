@@ -585,22 +585,27 @@ static int run_cli(const char *const command[8], const char *path, int from_stdi
     return code;
 }
 
-/* The output is complete, and only the failed close is reported. */
+/* The output is complete, and only the failed close is reported. EBADF does not
+   excuse it: the descriptor was open. */
 static void fail_close(const char *const command[8], const char *path, int from_stdin)
 {
+    static const int errors[] = {EIO, EBADF};
     char out[TEXT], err[TEXT], expected[TEXT], message[512];
     int json = 0;
     for (size_t i = 0; i < 8 && command[i]; ++i)
         json |= !strcmp(command[i], "--json");
-    if (json)
-        snprintf(message, sizeof message, "{\"schema_version\":1,\"error\":{\"code\":4,"
-                 "\"message\":\"cannot write stdout\",\"errno\":%d}}\n", EIO);
-    else
-        snprintf(message, sizeof message, "bx: cannot write stdout (stdout): %s\n", strerror(EIO));
     assert(run_cli(command, path, from_stdin, expected, err) == 0 && *expected && !*err);
-    bad_close = EIO;
-    assert(run_cli(command, path, from_stdin, out, err) == 4);
-    assert(!strcmp(out, expected) && !strcmp(err, message));
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; ++i) {
+        if (json)
+            snprintf(message, sizeof message, "{\"schema_version\":1,\"error\":{\"code\":4,"
+                     "\"message\":\"cannot write stdout\",\"errno\":%d}}\n", errors[i]);
+        else
+            snprintf(message, sizeof message, "bx: cannot write stdout (stdout): %s\n",
+                     strerror(errors[i]));
+        bad_close = errors[i];
+        assert(run_cli(command, path, from_stdin, out, err) == 4);
+        assert(!strcmp(out, expected) && !strcmp(err, message));
+    }
     bad_close = EINTR; /* closed all the same */
     assert(run_cli(command, path, from_stdin, out, err) == 0);
     assert(!strcmp(out, expected) && !*err);
@@ -626,7 +631,7 @@ static void inject_close(const char *path)
         fail_close(reports[i / 2], path, i % 2);
     for (size_t i = 0; i < f; ++i)
         fail_close(fixed[i], NULL, 0);
-    printf("bx: %zu close failures\n", 2 * n + 2 * r + f);
+    printf("bx: %zu close failures\n", 2 * (2 * n + 2 * r + f));
 }
 
 static void inject_cli(const char *path, off_t size)

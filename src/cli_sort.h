@@ -27,7 +27,4 @@ void cli_sort_free(cli_sort *sort);
 int cli_sort_limit_error(const char *source, uint64_t line);
 int cli_sort_temp_error(const char *dir, int err);
 
-/* Whether a stream has an open descriptor: 0, or -1 with errno. */
-int cli_sort_check_open(FILE *out);
-
 #endif

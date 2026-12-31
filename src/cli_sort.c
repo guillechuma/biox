@@ -1,11 +1,6 @@
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L /* fileno */
-#endif
 #include "cli_sort.h"
 #include "selector.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,9 +76,4 @@ int cli_sort_temp_error(const char *dir, int err)
     fprintf(stderr, "bx: cannot use temporary storage (%s): %s; try another --temp-dir\n",
             dir, strerror(err));
     return 4;
-}
-
-int cli_sort_check_open(FILE *out)
-{
-    return fcntl(fileno(out), F_GETFD) == -1 ? -1 : 0;
 }

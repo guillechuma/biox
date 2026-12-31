@@ -229,7 +229,8 @@ flushes stdout, then closes it, because some file systems report a failed write
 only then. A duplicate would not do: macOS closes the file only with its last
 reference. For the same reason, if another process or stderr (`2>&1`) still has
 the file open, `bx` may not see such an error. Nothing may use stdout afterwards:
-the next file opened would get its descriptor. After an earlier error, `bx`
+the next file opened would get its descriptor. If stdout was closed from the
+start, a command that wrote nothing still succeeds. After an earlier error, `bx`
 reports only that error and does not close stdout itself.
 
 ## Adding operations

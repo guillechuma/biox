@@ -8,6 +8,7 @@
 #include "selector.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <fenv.h>
 #include <inttypes.h>
 #include <string.h>
@@ -111,14 +112,20 @@ static const char *parse_column(const char *arg, bx_column_ref *column)
     return NULL;
 }
 
+/* Sets errno if not. */
+static int stdout_is_open(void)
+{
+    return fcntl(fileno(stdout), F_GETFD) != -1;
+}
+
 /* Some file systems report a failed write only when the file is closed. That
    can take the last reference to it, so closing a duplicate is not enough. If
    another process or stderr (2>&1) still has the file open, bx may miss such an
-   error. EINTR releases the descriptor all the same. EBADF after a successful
-   flush means that stdout was closed from the start and nothing was written. */
+   error. EINTR releases the descriptor all the same. If stdout is not open
+   after a successful flush, nothing was written, so nothing can be lost. */
 static int close_stdout(void)
 {
-    return close(fileno(stdout)) && errno != EINTR && errno != EBADF ? -1 : 0;
+    return stdout_is_open() && close(fileno(stdout)) && errno != EINTR ? -1 : 0;
 }
 
 /* Every success ends here. Nothing may use stdout afterwards. */
@@ -309,7 +316,7 @@ static int run(int argc, char **argv, cli_sort *sorting)
 
     /* If stdout is closed, a temporary file could take its descriptor and the
        output would overwrite it. Such a sort cannot succeed anyway. */
-    if (sort && cli_sort_check_open(stdout))
+    if (sort && !stdout_is_open())
         return io_error("write stdout", "stdout", errno, 0);
     FILE *in = !path || !strcmp(path, "-") ? stdin : fopen(path, "rb");
     if (!in) {
