@@ -364,11 +364,12 @@ typedef struct {
 typedef bx_selection bx_freq_options;
 
 /* Consume lines to EOF. On failure result is unchanged. error_line is the
-   one-based number (including header) of the line at fault: a missing column,
-   an invalid or out-of-range number, an overflow caused by its value, or a
-   line over the cap of lines. Otherwise it is zero, as for BX_NOMEM and any
-   failure of the reader, even within a line. So BX_INVALID with a line is a
-   bad number. On success replace the previous result. */
+   one-based number of the line at fault, counted from the first line this call
+   reads, header included: a missing column, an invalid or out-of-range number,
+   an overflow caused by its value, or a line over the cap of lines. Otherwise
+   it is zero, as for BX_NOMEM and any failure of the reader, even within a
+   line. So BX_INVALID with a line is a bad number. On success replace the
+   previous result. */
 bx_status bx_freq_read(bx_lines *lines, bx_freq_options options,
                        bx_freq *result, uint64_t *error_line);
 void bx_freq_free(bx_freq *result);

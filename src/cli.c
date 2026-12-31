@@ -330,9 +330,9 @@ int main(int argc, char **argv)
         bx_groups_free(&groups);
         return io_error("close input", source, saved, json);
     }
-    /* Before the row diagnostics: filter reports any BX_INVALID as a bad number. */
     if (input_status == BX_TRUNCATED || input_status == BX_CORRUPT)
         return gzip_error(input_status, source, json);
+    /* Before the row diagnostics: filter reports any BX_INVALID as a bad number. */
     if (gzip && input_status == BX_INVALID)
         return fail(1, "zlib does not match the version bx was built with", json);
     if (filter && (status == BX_INVALID || status == BX_OVERFLOW || status == BX_RANGE)) {
