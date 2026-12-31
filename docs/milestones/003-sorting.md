@@ -15,14 +15,19 @@ file or a non-seekable stream. Rows that do not fit go to temporary files.
 before `chr10`), compressed output or temporary files, multithreading,
 BAM/VCF or other biological formats, and new CI.
 
-**Why not only `sort`.** Observed at `4aacbd4` with Apple sort 2.3, `LC_ALL=C`:
-`sort -s -g` treats 9007199254740992 and 9007199254740993 as equal, and accepts
-`abc` as a number with status 0. It has no option to keep a header first.
-GNU sort is not checked yet.
+**Why not only `sort`.** Both Apple sort 2.3 and GNU sort accept `abc` as a
+number and a column that does not exist, with status 0. They put missing
+values first and have no option to keep a header first. Corrected after
+[S1](../research/004-sorting.md): precision with large integers is not a
+reason. `sort -n` orders them exactly; only Apple's `sort -g` does not.
 
 ## Proposed contract
 
-S1 tests these proposals and S2 settles them.
+S1 tested these proposals and S2 settles them. On 2026-12-31 the maintainer
+accepted the [S1](../research/004-sorting.md) recommendations, which change
+three of them: the limit covers what the sort holds, not the table reader;
+a kill may leave one empty file; and a storage failure in the final merge can
+follow partial output. ADR 015 will replace this section once accepted.
 
 - **Keys:** several columns, by position or name. Each has a text or number
   type and a direction. Text uses unsigned byte order. Numbers are used only on
