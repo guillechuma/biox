@@ -9,7 +9,6 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define MEMORY_DEFAULT ((size_t)256 << 20)
 #define MEMORY_MIN ((size_t)1 << 20) /* of bx_sort */
@@ -87,13 +86,4 @@ int cli_sort_temp_error(const char *dir, int err)
 int cli_sort_check_open(FILE *out)
 {
     return fcntl(fileno(out), F_GETFD) == -1 ? -1 : 0;
-}
-
-/* Some file systems report a failed write only when the file is closed. That
-   can take the last reference to it, so closing a duplicate is not enough. If
-   another process or stderr (2>&1) still has the file open, bx may not see such
-   an error. After EINTR the descriptor is released all the same. */
-int cli_sort_close(FILE *out)
-{
-    return close(fileno(out)) && errno != EINTR ? -1 : 0;
 }

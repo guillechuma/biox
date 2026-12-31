@@ -500,6 +500,29 @@ def test_write_error():
             assert_write_error(args, p)
 
 
+def test_closed_stdout():
+    """Only output needs an open stdout, except that a sort always does."""
+    keep = ["filter", "--where", "1 > 5"]
+    silent = [(["head", "-n", "0"], b"1\n"), (["head"], b""), (keep, b"1\n"), (keep, b""),
+              (["select", "-c", "1"], b"")]
+    failing = [(["sort", "--text", "1"], b""), (["head"], b"1\n"), (["inspect"], b""),
+               (["inspect", "--json"], b""), (["--help"], b""), (["--version"], b""),
+               (["commands", "--json"], b"")]
+    with tempfile.TemporaryDirectory() as d:
+        table = Path(d, "table")
+        for args, data in silent + failing:
+            table.write_bytes(data)
+            # The file gets the lowest free descriptor, which is that of stdout.
+            for file in [[], [str(table)]] if (args, data) in silent else [[]]:
+                p = subprocess.run(["/bin/sh", "-c", 'exec "$@" >&-', "sh", bx, *args, *file],
+                                   input=data, capture_output=True, timeout=TIMEOUT)
+                if (args, data) in silent:
+                    assert (p.returncode, p.stdout, p.stderr) == (0, b"", b""), (args, file, p)
+                else:
+                    assert_write_error(args, p)
+            assert table.read_bytes() == data
+
+
 # 1. Late failure.
 test_late_failure()
 test_readme_recipe()
@@ -508,4 +531,5 @@ test_closed_consumer()
 test_early_consumer()
 # 3. Ordinary write error.
 test_write_error()
+test_closed_stdout()
 print("CLI tests passed")

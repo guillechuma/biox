@@ -11,6 +11,7 @@
 #include <fenv.h>
 #include <inttypes.h>
 #include <string.h>
+#include <unistd.h>
 
 static void usage(FILE *out)
 {
@@ -110,9 +111,20 @@ static const char *parse_column(const char *arg, bx_column_ref *column)
     return NULL;
 }
 
+/* Some file systems report a failed write only when the file is closed. That
+   can take the last reference to it, so closing a duplicate is not enough. If
+   another process or stderr (2>&1) still has the file open, bx may miss such an
+   error. EINTR releases the descriptor all the same. EBADF after a successful
+   flush means that stdout was closed from the start and nothing was written. */
+static int close_stdout(void)
+{
+    return close(fileno(stdout)) && errno != EINTR && errno != EBADF ? -1 : 0;
+}
+
+/* Every success ends here. Nothing may use stdout afterwards. */
 static int finish(int json)
 {
-    if (fflush(stdout) || ferror(stdout))
+    if (fflush(stdout) || ferror(stdout) || close_stdout())
         return io_error("write stdout", "stdout", errno, json);
     return 0;
 }
@@ -462,11 +474,7 @@ static int run(int argc, char **argv, cli_sort *sorting)
         cli_freq_report(&counts, json);
         bx_freq_free(&counts);
     }
-    int code = finish(json);
-    /* Nothing may write to stdout after this. */
-    if (!code && sort && cli_sort_close(stdout))
-        return io_error("write stdout", "stdout", errno, 0);
-    return code;
+    return finish(json);
 }
 
 int main(int argc, char **argv)

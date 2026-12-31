@@ -18,7 +18,8 @@
   physical line diagnostics for users. Compare raw bytes without locale,
   normalization or implicit trimming. Break ties deterministically.
 - CLI results go to stdout; diagnostics go to stderr. Keep JSON versioned
-  and valid for arbitrary input bytes. Check deferred stream errors at flush.
+  and valid for arbitrary input bytes. Check deferred stream errors at flush
+  and, in the CLI, at the close of stdout that ends every success.
 - Test empty input, boundary values, reused storage and failures. Cross-check
   optimized paths against simpler reference implementations. Benchmark
   representative distributions, not just a single throughput number.

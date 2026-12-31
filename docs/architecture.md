@@ -212,12 +212,7 @@ like the number, and then what rounding lost. This orders like `bx_compare`.
 
 - If stdout is closed, `bx sort` stops before opening anything. A temporary file
   would otherwise get descriptor 1, and the output would overwrite it. C callers
-  must also pass an open stream.
-- Its last step on success is to close stdout, because some file systems report a
-  failed write only then. A duplicate would not do: macOS closes the file only
-  with its last reference. For the same reason, if another process or stderr
-  (`2>&1`) still has the file open, `bx` may not see such an error. Other commands
-  only flush.
+  must also pass an open stream. Other commands need stdout only for output.
 
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
 compile it with a smaller minimum, run list and buffers, because filling a list
@@ -226,6 +221,16 @@ input also fills it if one key is repeated 20,000 times, but that took 10 s.
 Nothing else differs. `cli_sort.py` compares `bx` with the same model as
 `sort_model.py`. Repeating a key thousands of times gives it several merge passes
 at 1 MiB.
+
+## Closing stdout
+
+Every successful `bx` run, `--help` included, ends in `finish` in `cli.c`. It
+flushes stdout, then closes it, because some file systems report a failed write
+only then. A duplicate would not do: macOS closes the file only with its last
+reference. For the same reason, if another process or stderr (`2>&1`) still has
+the file open, `bx` may not see such an error. Nothing may use stdout afterwards:
+the next file opened would get its descriptor. After an earlier error, `bx`
+reports only that error and does not close stdout itself.
 
 ## Adding operations
 

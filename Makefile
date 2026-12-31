@@ -19,7 +19,7 @@ OBJ = $(SRC:src/%.c=build/%.o)
 ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli.o build/alloc-cli_table.o build/alloc-cli_report.o build/alloc-cli_sort.o
 # Fortified headers would define read as an inline function. zlib's inflateInit2
 # is a macro that calls inflateInit2_ with the version of zlib.h.
-RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read inflateInit2_,-D$(f)=test_$(f))
+RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read close inflateInit2_,-D$(f)=test_$(f))
 
 # tests/sort_small.c sorts under limits of a few KiB, so that little data makes
 # many runs. It also counts and fails every allocation and temporary file call.
@@ -64,7 +64,6 @@ build/alloc-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
 	$(COMPILE) $(SAN) $(RENAME) -c $< -o $@
 
 build/alloc-cli.o build/alloc-san-cli.o: RENAME += -Dmain=bx_cli_main
-build/alloc-cli_sort.o build/alloc-san-cli_sort.o: RENAME += -Dclose=test_close
 
 build/alloc: tests/alloc.c $(ALLOC_OBJ)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@

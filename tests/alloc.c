@@ -1,9 +1,10 @@
 /* Fail every allocation of each scan, standalone decimal conversion, CLI
    column list, gzip source and bx --gzip command in turn (G08), and every read
-   of the last two. The Makefile compiles their sources for this test with the
-   allocator, locale, read(2) and inflateInit2_ calls renamed to the wrappers
-   below, and close(2) in cli_sort.c. zlib allocates through the library, so its allocations fail too.
-   Those inside libc are not counted. */
+   of the last two. Also fail the close of stdout that ends every bx command.
+   The Makefile compiles their sources for this test with the allocator, locale,
+   read(2), close(2) and inflateInit2_ calls renamed to the wrappers below. zlib
+   allocates through the library, so its allocations fail too. Those inside libc
+   are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -103,7 +104,7 @@ ssize_t test_read(int fd, void *data, size_t size)
 
 /* As a file system that reports a failed write only on the last close of the
    file. Closing a duplicate of stdout reports nothing. */
-static int bad_close, stdout_closed;
+static int bad_close, stdout_closes;
 int test_close(int fd);
 
 int test_close(int fd)
@@ -111,7 +112,7 @@ int test_close(int fd)
     assert(!close(fd));
     if (fd != STDOUT_FILENO)
         return 0;
-    stdout_closed = 1;
+    ++stdout_closes;
     errno = bad_close;
     return bad_close ? -1 : 0;
 }
@@ -529,17 +530,20 @@ static const char *const commands[][8] = {
     {"schema", "--header"}, {"validate", "--header"}
 };
 
-static void capture(FILE *f, char text[512])
+enum { TEXT = 4096 }; /* room for --help */
+
+static void capture(FILE *f, char text[TEXT])
 {
     rewind(f);
-    text[fread(text, 1, 511, f)] = '\0';
+    text[fread(text, 1, TEXT - 1, f)] = '\0';
     assert(feof(f) && !ferror(f) && !fclose(f));
 }
 
-/* Run one command in this process. Whatever its result, it must release all
-   memory and descriptors except standard input. */
+/* Run one command in this process, on a gzip file unless path is NULL. Whatever
+   its result, it must release all memory and descriptors except standard input
+   and, only if nothing failed before, close stdout once. */
 static int run_cli(const char *const command[8], const char *path, int from_stdin,
-                   char out[512], char err[512])
+                   char out[TEXT], char err[TEXT])
 {
     char *argv[11] = {(char *)(uintptr_t)"bx"};
     int argc = 1;
@@ -547,10 +551,12 @@ static int run_cli(const char *const command[8], const char *path, int from_stdi
         argv[argc] = (char *)(uintptr_t)command[argc - 1];
         ++argc;
     }
-    argv[argc++] = (char *)(uintptr_t)"--gzip";
-    argv[argc++] = (char *)(uintptr_t)(from_stdin ? "-" : path);
+    if (path) {
+        argv[argc++] = (char *)(uintptr_t)"--gzip";
+        argv[argc++] = (char *)(uintptr_t)(from_stdin ? "-" : path);
+    }
 
-    FILE *files[] = {fopen(path, "rb"), tmpfile(), tmpfile()};
+    FILE *files[] = {path ? fopen(path, "rb") : tmpfile(), tmpfile(), tmpfile()};
     int saved[3];
     fflush(stdout);
     for (int fd = 0; fd < 3; ++fd) {
@@ -561,7 +567,7 @@ static int run_cli(const char *const command[8], const char *path, int from_stdi
     int unused = dup(0);
     assert(!close(unused));
     calls = reads = largest = 0;
-    stdout_closed = 0;
+    stdout_closes = 0;
     int code = bx_cli_main(argc, argv);
     fflush(stdout);
     int closed = fcntl(1, F_GETFD) == -1;
@@ -572,18 +578,60 @@ static int run_cli(const char *const command[8], const char *path, int from_stdi
         assert(dup2(saved[fd], fd) == fd && !close(saved[fd]));
     assert(!close(next));
     assert(input != -1 && next == unused && !live);
-    /* Only a sort closes stdout, and always if it succeeds. */
-    int sort = !strcmp(command[0], "sort");
-    assert(closed == stdout_closed && (closed ? sort : !sort || code));
+    assert(stdout_closes == closed && (closed ? !code || bad_close : code));
     assert(!fclose(files[0]));
     capture(files[1], out);
     capture(files[2], err);
     return code;
 }
 
+/* The output is complete, and only the failed close is reported. */
+static void fail_close(const char *const command[8], const char *path, int from_stdin)
+{
+    char out[TEXT], err[TEXT], expected[TEXT], message[512];
+    int json = 0;
+    for (size_t i = 0; i < 8 && command[i]; ++i)
+        json |= !strcmp(command[i], "--json");
+    if (json)
+        snprintf(message, sizeof message, "{\"schema_version\":1,\"error\":{\"code\":4,"
+                 "\"message\":\"cannot write stdout\",\"errno\":%d}}\n", EIO);
+    else
+        snprintf(message, sizeof message, "bx: cannot write stdout (stdout): %s\n", strerror(EIO));
+    assert(run_cli(command, path, from_stdin, expected, err) == 0 && *expected && !*err);
+    bad_close = EIO;
+    assert(run_cli(command, path, from_stdin, out, err) == 4);
+    assert(!strcmp(out, expected) && !strcmp(err, message));
+    bad_close = EINTR; /* closed all the same */
+    assert(run_cli(command, path, from_stdin, out, err) == 0);
+    assert(!strcmp(out, expected) && !*err);
+    bad_close = 0;
+}
+
+static void inject_close(const char *path)
+{
+    static const char *const reports[][8] = {
+        {"inspect", "--json"}, {"freq", "--json"}, {"stats", "--json", "--header", "-c", "2"},
+        {"stats", "--json", "--header", "-c", "n", "--group-by", "k"},
+        {"schema", "--json"}, {"validate", "--json"}
+    };
+    static const char *const fixed[][8] = {
+        {NULL}, {"--help"}, {"head", "--help"}, {"sort", "--help"}, {"--version"},
+        {"commands", "--json"}
+    };
+    size_t n = sizeof commands / sizeof *commands, r = sizeof reports / sizeof *reports,
+           f = sizeof fixed / sizeof *fixed;
+    for (size_t i = 0; i < 2 * n; ++i)
+        fail_close(commands[i / 2], path, i % 2);
+    for (size_t i = 0; i < 2 * r; ++i)
+        fail_close(reports[i / 2], path, i % 2);
+    for (size_t i = 0; i < f; ++i)
+        fail_close(fixed[i], NULL, 0);
+    printf("bx: %zu close failures\n", 2 * n + 2 * r + f);
+}
+
 static void inject_cli(const char *path, off_t size)
 {
-    char out[512], err[512], expected[512], message[512];
+    char out[TEXT], err[TEXT], expected[TEXT], message[512];
     size_t failures = 0;
     for (size_t i = 0; i < 2 * sizeof commands / sizeof *commands; ++i) {
         const char *const *command = commands[i / 2];
@@ -623,17 +671,12 @@ static void inject_cli(const char *path, off_t size)
         assert(!strcmp(err, "bx: zlib does not match the version bx was built with\n"));
         other_zlib = 0;
 
-        bad_close = EIO;
-        assert(run_cli(command, path, from_stdin, out, err) == (sort ? 4 : 0));
-        assert(!strcmp(out, expected));
-        snprintf(message, sizeof message, "bx: cannot write stdout (stdout): %s\n", strerror(EIO));
-        assert(!strcmp(err, sort ? message : ""));
-        bad_close = EINTR; /* closed all the same */
-        assert(run_cli(command, path, from_stdin, out, err) == 0 && !*err);
-        bad_close = 0;
-
+        /* An earlier error is reported alone, without a close. */
         assert(!truncate(path, size - 1));
+        bad_close = EIO;
         assert(run_cli(command, path, from_stdin, out, err) == 3 && (partial || !*out));
+        assert(!stdout_closes);
+        bad_close = 0;
         snprintf(message, sizeof message, "bx: %s: truncated compressed input\n", source);
         assert(!strcmp(err, message));
         assert(!truncate(path, size)); /* restores the last byte, which is zero */
@@ -663,6 +706,7 @@ static void check_cli(void)
     assert(size > 0);
     inflate_directly(f);
     assert(!fclose(f));
+    inject_close(path);
     inject_cli(path, size);
     assert(!unlink(path));
     assert(signal(SIGABRT, SIG_DFL) != SIG_ERR);
