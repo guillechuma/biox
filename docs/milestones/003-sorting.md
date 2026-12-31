@@ -21,29 +21,11 @@ values first and have no option to keep a header first. Corrected after
 [S1](../research/004-sorting.md): precision with large integers is not a
 reason. `sort -n` orders them exactly; only Apple's `sort -g` does not.
 
-## Proposed contract
+## Contract
 
-S1 tested these proposals and S2 settles them. On 2026-12-31 the maintainer
-accepted the [S1](../research/004-sorting.md) recommendations, which change
-three of them: the limit covers what the sort holds, not the table reader;
-a kill may leave one empty file; and a storage failure in the final merge can
-follow partial output. ADR 015 will replace this section once accepted.
-
-- **Keys:** several columns, by position or name. Each has a text or number
-  type and a direction. Text uses unsigned byte order. Numbers are used only on
-  request and compare as `bx_compare` does, without rounding integers.
-- **Order:** stable; rows with equal keys keep their input order. Missing
-  values come last in either direction.
-- **Errors:** an invalid number or uneven row fails with its line, and exit 3
-  in `bx`. No row is written until all input has been read and checked.
-- **Memory:** one limit covers everything the sort retains. 256 MiB is a
-  candidate default. A row that cannot fit is an error, never an overrun.
-- **Temporary files:** none if the rows fit. Otherwise private, in a folder the
-  caller can choose, and unlinked as soon as they are opened. A full disk is an
-  error. State the space needed relative to the input.
-- **Bytes:** rows and the header are unchanged, except that a last row without
-  a line ending gets one if another row follows it. That must not turn a final
-  CR into part of the ending; see [ADR 011](../decisions/011-projection-round-trips.md).
+[ADR 015](../decisions/015-external-sort.md), accepted 2026-12-31, settles the
+contract, limits, library interface and command. It replaces the proposals that
+[S1](../research/004-sorting.md) tested.
 
 ## S1 — Research
 

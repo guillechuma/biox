@@ -29,8 +29,9 @@ calibrate after the audit, not pre-existing release thresholds.
 
 ## Current milestone
 
-[Sorting with a memory limit](milestones/003-sorting.md) is approved in scope.
-Research and an accepted ADR come before implementation.
+[Sorting with a memory limit](milestones/003-sorting.md) follows
+[ADR 015](decisions/015-external-sort.md), based on this
+[study](research/004-sorting.md). The library comes first, then `bx sort`.
 
 ## Closed milestones
 
@@ -76,6 +77,7 @@ support separate from general table and byte-stream semantics.
 - [012 — Floating-point environment](decisions/012-floating-point-environment.md)
 - [013 — CLI usage precedence](decisions/013-cli-usage-precedence.md)
 - [014 — Compressed input](decisions/014-compressed-input.md)
+- [015 — External sort](decisions/015-external-sort.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record
