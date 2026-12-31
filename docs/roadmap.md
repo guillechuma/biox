@@ -27,13 +27,17 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
+## Current milestone
+
+[Sorting with a memory limit](milestones/003-sorting.md) is approved in scope.
+Research and an accepted ADR come before implementation.
+
 ## Closed milestones
 
 The [compressed input milestone](milestones/002-compressed-streams.md) added
 streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Its
 [checkpoint](audit/003-compressed-input-checkpoint.md) requires a run on a
-physical x86-64 host before a release. No next milestone is chosen; plan it with
-the [development workflow](workflow.md).
+physical x86-64 host before a release.
 
 Foundation hardening is closed. The [independent audit](audit/001-foundation.md)
 assessed `c92a6bb`; the [milestone](milestones/001-foundation-hardening.md) set
@@ -52,9 +56,8 @@ These phases can overlap; the milestone defines the immediate scope.
 | Portability and distribution | Exercise the Tier 1 compiler matrix and verify provisional floors; plan CI and packaging. | Reproducible clean builds, tested embedding example, supported toolchains and platform dependencies documented. |
 | Features | Choose the next user-driven capability after reviewing readiness. | Specify the library contract, resource bounds, CLI semantics and tests before implementation. |
 
-Candidates for later work include sorting with explicit memory limits,
-format identification and metadata, and language
-bindings. None requires a new framework by default. Keep biological format
+Candidates for later work include format identification and metadata, and
+language bindings. None requires a new framework by default. Keep biological format
 support separate from general table and byte-stream semantics.
 
 ## Architecture decisions

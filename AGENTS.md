@@ -17,8 +17,10 @@ plain delimited tables. The library is the product; `bx` is its first client.
    separate task, not a standing instruction to run an audit.
 
 For delegated work, follow the [development workflow](docs/workflow.md)
-and the milestone that defines the task. Both so far are closed: [compressed input](docs/milestones/002-compressed-streams.md)
-(C tasks) and [hardening](docs/milestones/001-foundation-hardening.md) (H tasks).
+and the milestone that defines the task. The current one is
+[sorting](docs/milestones/003-sorting.md) (S tasks). Closed:
+[compressed input](docs/milestones/002-compressed-streams.md) (C tasks) and
+[hardening](docs/milestones/001-foundation-hardening.md) (H tasks).
 Only the coordinator delegates. A task brief authorizes only its stated
 scope; independent reviewers report findings without fixing them.
 

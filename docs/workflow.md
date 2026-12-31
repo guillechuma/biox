@@ -17,7 +17,8 @@ a reference, not a second dispatcher.
    and recent `git log --oneline`. Identify the current HEAD, integrated
    work and any unfinished work. Don't assume another branch is merged or
    that a clean checkout means nobody is working.
-2. Read the requested milestone section ([C tasks](milestones/002-compressed-streams.md),
+2. Read the requested milestone section ([S tasks](milestones/003-sorting.md),
+   [C tasks](milestones/002-compressed-streams.md),
    [H tasks](milestones/001-foundation-hardening.md)), any linked audit finding
    and relevant current contracts. Use targeted excerpts,
    not old transcripts. Treat the audit as historical evidence. If the task
@@ -40,7 +41,7 @@ Git does not record them. Keep those notes outside version control.
 1. **Scope.** The maintainer decides priorities, compatibility changes and
    trade-offs. The coordinator identifies one approved outcome, its non-goals,
    the base commit and the evidence required. A plan alone is not permission
-   to implement every item. See the [current milestone](milestones/002-compressed-streams.md).
+   to implement every item. See the [current milestone](milestones/003-sorting.md).
 2. **Implement.** Give one writer a clean task branch in a separate worktree.
    Reproduce the issue, add a failing test for a fix, then make the smallest
    change. Follow [verification guidance](../AGENTS.md#verify-changes).
