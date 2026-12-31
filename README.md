@@ -526,6 +526,59 @@ call again until the chunk is empty, then supply the next piece. Pass 1 with
 the last piece, or with an empty input afterwards. Without it you never get
 `BX_EOF` or `BX_TRUNCATED`, so a cut file goes unnoticed.
 
+### Sort a table
+
+`bx_sort` writes the rows of a table in order, within a memory limit that you
+choose. `bx` has no sort command yet. This program sorts standard input by the
+column `chrom`, then by `start` as a number:
+
+```c
+#include "biox.h"
+
+int main(void)
+{
+    static uint8_t scratch[65536];
+    bx_reader reader = bx_reader_init(stdin, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, SIZE_MAX);
+    bx_table table = bx_table_init(&lines, '\t', 1);
+    const bx_sort_key keys[] = {
+        {.column = {.name = {(const uint8_t *)"chrom", 5}}},
+        {.column = {.name = {(const uint8_t *)"start", 5}}, .numeric = 1}
+    };
+    const bx_sort_options options = {
+        .memory = 256u << 20, .temp_dir = "/tmp",
+        .missing_token = {(const uint8_t *)"NA", 2}
+    };
+    bx_status status = bx_sort(&table, keys, 2, &options, stdout);
+    if (status == BX_OK && fflush(stdout))
+        status = BX_IO;
+    if (status != BX_OK)
+        fprintf(stderr, "%s\n", bx_status_string(status));
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    return status != BX_OK;
+}
+```
+
+- **Order.** Numbers compare as in [`bx filter`](#filter-rows): integers are
+  exact and a bad number is an error. Text compares bytes, so `chr10` comes
+  before `chr2`. Missing values come last, in both directions. Rows that are
+  equal on every key keep their input order.
+- **Memory.** `memory` is at least 1 MiB and covers everything but the table
+  reader. A larger limit costs nothing for small inputs.
+- **Long rows.** A row may take just under half of `memory`; `biox.h` has the
+  exact formula. A longer one is refused while it is being read.
+- **Temporary files.** Rows that do not fit go to at most two private files in
+  `temp_dir`, about as large as the input, or twice that under a small limit.
+  With `temp_dir` NULL you get `BX_LIMIT` instead. The library does not read
+  `TMPDIR`. The files have no name, so nothing remains even if the process is
+  killed, except possibly one empty file.
+- **Errors.** Nothing is written until all input is read and checked. After
+  that, a failed read of temporary storage (`BX_TEMP`) or a failed write
+  (`BX_IO`) can follow partial output. `biox.h` says which line is at fault.
+
+Code that handles every `bx_status` needs a case for `BX_TEMP`.
+
 ## Iterate over lines
 
 See the [glossary](docs/glossary.md) for precise lifetime and text semantics.
@@ -633,11 +686,11 @@ before granting trust; restart or use `/reload` after skill edits. Examples:
 See [decision evaluations](evals/README.md) for read-only exercises.
 
 ```sh
-make test       # C unit, allocation failure, gzip, accuracy, consumer and CLI tests (Python 3, Bash)
+make test       # C unit, allocation failure, sort, gzip, accuracy, consumer and CLI tests (Python 3, Bash)
 make sanitize   # the same tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
-make fuzz       # 10,000 libFuzzer runs each for plain input and gzip, with seeds
+make fuzz       # 10,000 libFuzzer runs each for plain input, gzip and sorting, with seeds
 make clean
 ```
 

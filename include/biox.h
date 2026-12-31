@@ -14,7 +14,7 @@ extern "C" {
 typedef enum {
     BX_OK, BX_EOF, BX_INVALID, BX_OVERFLOW, BX_NOMEM, BX_IO, BX_LIMIT, BX_NOT_FOUND, BX_RANGE,
     BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH, BX_FENV,
-    BX_TRUNCATED, BX_CORRUPT
+    BX_TRUNCATED, BX_CORRUPT, BX_TEMP
 } bx_status;
 
 const char *bx_status_string(bx_status status);
@@ -39,9 +39,10 @@ bx_status bx_parse_i64(bx_slice s, int64_t *result);
    during stream callbacks. Only rounding is checked. Calls may raise flags.
    Unsupported or unknown rounding returns BX_FENV without changing results
    or accumulators for decimal conversions (including values, literals and
-   inference) and moment operations. Numeric, grouped and schema scans and
-   numeric filters (even integer predicates) reject before I/O, including
-   empty input, leaving fresh tables untouched and error_line zero.
+   inference) and moment operations. Numeric, grouped and schema scans, sorts
+   with a numeric key and numeric filters (even integer predicates) reject
+   before I/O, including empty input, leaving fresh tables untouched and
+   error_line zero.
    Integer parsing and comparisons of parsed values need no rounding mode. */
 bx_status bx_parse_f64(bx_slice s, double *result);
 
@@ -313,6 +314,61 @@ bx_status bx_predicate_test(const bx_predicate *predicate, bx_value value, int *
    Errors may follow partial output. Caller flushes/closes out. */
 bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
                     bx_slice missing_token, FILE *out);
+
+/* One sort key. Numbers follow bx_filter: integers in [-2^63, 2^64) are
+   exact, decimals are binary64, and the two compare without rounding integers.
+   Text compares unsigned bytes. */
+typedef struct {
+    bx_column_ref column;
+    int numeric;
+    int descending;
+} bx_sort_key;
+
+typedef struct {
+    size_t memory;          /* bytes, at least 1 MiB */
+    const char *temp_dir;   /* NULL: never use temporary files */
+    bx_slice missing_token;
+} bx_sort_options;
+
+/* Consume a fresh table and write its header, then its rows in order (ADR 015).
+   Later keys break ties; rows equal on every key keep their input order. Empty
+   fields and exact missing_token matches come last in both directions, for
+   text too. Bytes do not change, except that a last input row without a line
+   ending gets LF if another row now follows it, or CRLF if it ends in CR.
+   Borrows everything and frees all it allocated. Caller flushes/closes out.
+
+   Memory: one block of options->memory bytes holds rows, keys, buffers and all
+   bookkeeping. Pages are used only as rows arrive. Each row takes its length
+   plus about 32 bytes and 16 per key. Outside the block are a C locale and what
+   the table and its lines hold: up to about 3 times the longest row, 16-32
+   bytes per column (more while growing) and the header names.
+
+   Longest line, header and line ending included:
+       memory / 2 - 50176 - 20 * count
+   bytes, or none if that is not positive. The call lowers max_bytes of the
+   table's lines to this, unless it is already smaller, and restores it.
+
+   Temporary space: none if the rows fit in the block. Otherwise at most two
+   files in temp_dir, together the input plus 1-2 bytes per row under 16 KiB
+   (more for longer ones), or twice that if one merge is not enough. They are
+   private and unlinked at once: a killed process can leave one empty file.
+
+   Before reading: BX_INVALID for no keys, less than 1 MiB, an empty temp_dir or
+   a table that is not fresh, BX_NO_HEADER for a name without a header, BX_FENV
+   for a numeric key without nearest rounding, and BX_NOMEM for the block or the
+   locale. All input is read and checked before the first byte of output.
+
+   BX_LIMIT has two causes. If table->status is BX_LIMIT too, the line after
+   table->line is too long. Otherwise the rows do not fit, starting with
+   table->line, and temp_dir is NULL.
+   A bad number, a missing column or a structural error is on table->line, with
+   error_column or error_name as for bx_table_next and bx_table_resolve.
+   BX_IO is the input if table->status is BX_IO, otherwise out. BX_TEMP is
+   temporary storage, with errno. Once table->status is BX_EOF, BX_IO and
+   BX_TEMP can follow partial output, and BX_TEMP from closing a file follows
+   all of it. A file size limit can end the process by signal. */
+bx_status bx_sort(bx_table *table, const bx_sort_key *keys, size_t count,
+                  const bx_sort_options *options, FILE *out);
 
 const char *bx_type_name(bx_type type);
 /* One field. Empty means unknown; no missing marker is assumed.

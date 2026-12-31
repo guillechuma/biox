@@ -94,6 +94,19 @@ limits, and an example where a nearby term would mean something different.
   one-based. A stream's current file position may be ahead of the logical
   position because the reader buffers data.
 
+## Sorting
+
+- **Sort key** (`bx_sort_key`) — a column, text or numeric, and a direction.
+  Later keys break ties. Rows equal on all keys keep their input order.
+- **Missing key** — an empty field or the exact missing token. It comes last in
+  both directions, for text as well.
+- **Memory limit** — bytes for all that a sort holds itself. The table reader is
+  outside it. Unlike a line limit it does not limit the input.
+- **Run** — sorted rows in a temporary file. They were neighbours in the input.
+- **Merge pass** — combining stored runs into fewer, longer ones.
+- **Temporary storage** — at most two unlinked files in the caller's directory.
+  Failures there are `BX_TEMP`, never `BX_IO`.
+
 ## Compressed input
 
 - **Member** — one gzip header, its compressed data and a trailer holding a
@@ -146,4 +159,5 @@ nonzero double.
 unrepresentable size or value, and `BX_LIMIT` signals a configured policy
 limit. Neither is an allocation failure (`BX_NOMEM`). `BX_IO` means a stream
 operation failed. `BX_TRUNCATED` and `BX_CORRUPT` describe compressed input
-only; a failed read of it is still `BX_IO`. Library statuses are not CLI exit codes.
+only; a failed read of it is still `BX_IO`. `BX_TEMP` means that temporary
+storage failed, not the input or output. Library statuses are not CLI exit codes.

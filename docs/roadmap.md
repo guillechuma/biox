@@ -31,7 +31,7 @@ calibrate after the audit, not pre-existing release thresholds.
 
 [Sorting with a memory limit](milestones/003-sorting.md) follows
 [ADR 015](decisions/015-external-sort.md), based on this
-[study](research/004-sorting.md). The library comes first, then `bx sort`.
+[study](research/004-sorting.md). The library has `bx_sort`; `bx sort` comes next.
 
 ## Closed milestones
 

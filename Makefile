@@ -13,13 +13,19 @@ LIB = build/libbiox.a
 LDLIBS += -lm
 # Only for programs that read gzip, such as bx. build/consumer must link without it.
 ZLIB = -lz
-SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c src/gzip.c src/gzip_source.c
+SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c src/sort.c src/sort_order.c src/sort_rows.c src/sort_runs.c src/sort_temp.c src/gzip.c src/gzip_source.c
 OBJ = $(SRC:src/%.c=build/%.o)
 # Objects whose allocations tests/alloc.c can fail: the library and the CLI.
 ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli.o build/alloc-cli_table.o build/alloc-cli_report.o
 # Fortified headers would define read as an inline function. zlib's inflateInit2
 # is a macro that calls inflateInit2_ with the version of zlib.h.
 RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read inflateInit2_,-D$(f)=test_$(f))
+
+# tests/sort_small.c sorts under limits of a few KiB, so that little data makes
+# many runs. It also counts and fails every allocation and temporary file call.
+SMALL_SRC = $(filter-out src/gzip%,$(SRC))
+SMALL_LIMITS = -DSORT_MEMORY_MIN=4096 -DSORT_RUNS_MAX=4 -DSORT_BUFFER_MAX=256
+SMALL = $(SMALL_LIMITS) -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale mkostemp unlink pread pwrite close,-D$(f)=test_$(f))
 
 .PHONY: all clean test sanitize bench bench-freq fuzz
 all: bx $(LIB)
@@ -35,6 +41,7 @@ $(LIB): $(OBJ)
 
 build/freq.o build/numeric.o build/lines.o: src/selection.h
 build/moments.o build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
+build/sort.o build/sort_order.o build/sort_rows.o build/sort_runs.o build/sort_temp.o: src/sort.h src/decimal.h
 
 build/cli.o build/cli_table.o build/filter.o: src/selector.h
 build/cli.o build/cli_report.o: src/cli_report.h
@@ -63,6 +70,21 @@ build/alloc: tests/alloc.c $(ALLOC_OBJ)
 build/alloc-san: tests/alloc.c $(ALLOC_OBJ:build/alloc-%=build/alloc-san-%)
 	$(COMPILE) $(SAN) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
+build/small-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
+	$(COMPILE) $(SMALL) -c $< -o $@
+
+build/small-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
+	$(COMPILE) $(SAN) $(SMALL) -c $< -o $@
+
+build/sort-small: tests/sort_small.c $(SMALL_SRC:src/%.c=build/small-%.o)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/sort-small-san: tests/sort_small.c $(SMALL_SRC:src/%.c=build/small-san-%.o)
+	$(COMPILE) $(SAN) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/sort: tests/sort.c $(LIB)
+	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 build/consumer: tests/consumer.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
@@ -78,9 +100,11 @@ build/accuracy: tests/accuracy.c $(LIB)
 build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
 	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
-test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer build/gzip build/gzip-consumer
+test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer build/gzip build/gzip-consumer build/sort build/sort-small
 	./build/unit
 	./build/alloc
+	./build/sort
+	python3 tests/sort_model.py ./build/sort-small
 	python3 tests/gzip_cases.py ./build/gzip ./build/gzip-consumer
 	./build/fenv
 	python3 tests/accuracy.py ./build/accuracy
@@ -88,10 +112,13 @@ test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/c
 	python3 tests/cli_usage.py ./bx
 	python3 tests/cli_gzip.py ./bx
 
-sanitize: build/alloc-san | build
+sanitize: build/alloc-san build/sort-small-san | build
 	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
 	./build/unit-san
 	./build/alloc-san
+	$(COMPILE) $(SAN) -UNDEBUG tests/sort.c $(SRC) $(LDLIBS) $(ZLIB) -o build/sort-san
+	./build/sort-san
+	python3 tests/sort_model.py ./build/sort-small-san
 	$(COMPILE) $(SAN) -UNDEBUG tests/gzip.c $(SRC) $(LDLIBS) $(ZLIB) -o build/gzip-san
 	$(COMPILE) $(SAN) tests/gzip_consumer.c $(SRC) $(LDLIBS) $(ZLIB) -o build/gzip-consumer-san
 	python3 tests/gzip_cases.py ./build/gzip-san ./build/gzip-consumer-san
@@ -133,6 +160,9 @@ fuzz: | build
 	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG tests/fuzz_gzip.c $(SRC) $(LDLIBS) $(ZLIB) -o build/fuzz-gzip
 	python3 tests/gzip_cases.py --seeds build/gzip-seeds
 	./build/fuzz-gzip -runs=10000 -seed_inputs=@build/gzip-seeds/list
+	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG $(SMALL_LIMITS) tests/fuzz_sort.c $(SMALL_SRC) $(LDLIBS) -o build/fuzz-sort
+	python3 tests/sort_model.py --seeds build/sort-seeds
+	./build/fuzz-sort -runs=10000 -seed_inputs=@build/sort-seeds/list
 
 clean:
 	rm -rf build bx

@@ -133,7 +133,7 @@ static void reader_sources(void)
     reader = bx_reader_init(NULL, scratch, sizeof scratch);
     assert(!reader.source && !reader.context);
     assert(bx_reader_next(&reader, &chunk) == BX_INVALID);
-    for (int status = BX_OK; status <= BX_CORRUPT; ++status)
+    for (int status = BX_OK; status <= BX_TEMP; ++status)
         for (int other = BX_OK; other <= status; ++other)
             assert((status == other) == !strcmp(bx_status_string((bx_status)status),
                                                 bx_status_string((bx_status)other)));
@@ -377,7 +377,7 @@ static void error_lines(void)
     bx_selection selection = {.column = 1, .delimiter = ','};
     /* No line is at fault when the reader fails, wherever that happens. */
     static const char rows[] = "x,0\nx,1\nx,2\n";
-    for (int end = BX_INVALID; end <= BX_CORRUPT; ++end) {
+    for (int end = BX_INVALID; end <= BX_TEMP; ++end) {
         const bx_status expected[] = {(bx_status)end, (bx_status)end};
         for (size_t len = 0; len < sizeof rows; ++len)
             for (size_t n = 1; n <= 8; ++n)

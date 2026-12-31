@@ -15,6 +15,7 @@ arguments: classify the whole token as a position or name, then convert.
 | Inference | `schema.c` | Single-field classification and whole-table inference |
 | Numbers | `numeric.c`, `moments.c`, `groups.c` | Signed and decimal parsing, numeric streams, mergeable and grouped summaries |
 | Tables | `table.c` | Row iteration, structural checks, name lookup and projection |
+| Sorting | `sort.c`, `sort_order.c`, `sort_rows.c`, `sort_runs.c`, `sort_temp.c` | Sort tables in a fixed amount of memory, with temporary files. Library only so far |
 | Operations | `text.c`, `freq.c` | Inspect, head, aggregate and rank frequencies |
 | Presentation | `cli.c`, `cli_report.c`, `cli_table.c` | Flags, files, diagnostics, JSON and human output |
 
@@ -166,6 +167,51 @@ distinct key count and bytes, not total rows. The CLI checks that all
 summaries are representable before printing, then recomputes them during
 output rather than retaining a second array. The library replaces an
 existing result only after the entire scan succeeds.
+
+## Sorting
+
+`bx_sort` follows [ADR 015](decisions/015-external-sort.md). `bx` has no sort
+command yet. All state is in one block of the size the caller chose. From its
+start it holds:
+
+| Part | Bytes |
+| --- | --- |
+| Column of each key | 8 per key |
+| List of runs | 1,024 × 32 |
+| Write buffer | 64 KiB, or 1/64 of the limit if less |
+| Rows while reading, or the state of a merge | the rest |
+
+**Reading.** `sort_rows.c` copies each row behind the previous one, after its
+length and parsed keys. Before it accepts a row it checks that all rows can
+still be indexed and sorted in the space behind them. The index holds the row's
+address and eight bytes that decide most comparisons. If everything fits, no
+file is created.
+
+**Spilling.** Otherwise the rows are sorted and written as a run: raw rows, each
+after its length. Keys are parsed again when a run is read, in place, so this
+allocates nothing and lack of memory cannot follow output. The header goes to
+the start of the first file at the first spill. So it takes no memory from the
+rows, and their greatest length does not depend on it.
+
+**Merging.** A run has a level: 0 when new, one more than its inputs after a
+merge. Even levels are in one file, odd ones in the other. Only the last level
+in the list is merged, all of it, into the next. Its runs are at the end of
+their file, so that space is used again. This happens when the list is full,
+until half of it is free, and after the input ends, until one merge can take all
+runs. Rows are thus rewritten about once per level, not once per full list, and
+neither file outgrows the input and its row lengths.
+
+**Longest row.** Two rows must fit at once: the header and a row while reading,
+or one row from each of two runs while merging. `longest_row` in `sort.c` derives
+the limit in `biox.h`, rounded down to a simple formula.
+
+**Numbers.** A key is the nearest binary64 value, stored so that its bits order
+like the number, and then what rounding lost. This orders like `bx_compare`.
+`bx_number_field` in `numeric.c` parses for both filters and sorts.
+
+**Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
+compile it with a smaller minimum, run list and buffers, because filling a list
+of 1,024 runs takes about 1 GB of ordinary rows at 1 MiB. Nothing else differs.
 
 ## Adding operations
 

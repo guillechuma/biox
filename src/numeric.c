@@ -28,8 +28,10 @@ bx_status bx_parse_i64(bx_slice s, int64_t *result)
 }
 
 /* Use libc's decimal rounding without changing the caller's locale. Restrict
-   the alphabet first: strtod alone also accepts whitespace, hex, NaN and Inf. */
-static bx_status decimal_parse(bx_slice s, locale_t locale, double *result)
+   the alphabet first: strtod alone also accepts whitespace, hex, NaN and Inf.
+   strtod needs a final NUL. If after is set it points past s and gets that NUL
+   until the call returns; otherwise s is copied. */
+static bx_status decimal_parse(bx_slice s, uint8_t *after, locale_t locale, double *result)
 {
     if (!s.data || !s.len)
         return BX_INVALID;
@@ -48,15 +50,19 @@ static bx_status decimal_parse(bx_slice s, locale_t locale, double *result)
         }
     }
     char local[128];
-    char *text = s.len < sizeof local ? local : malloc(s.len + 1);
+    char *text = after ? (char *)after - s.len : s.len < sizeof local ? local : malloc(s.len + 1);
     if (!text)
         return BX_NOMEM;
-    memcpy(text, s.data, s.len);
+    char replaced = after ? text[s.len] : '\0';
+    if (!after)
+        memcpy(text, s.data, s.len);
     text[s.len] = '\0';
     char *end;
     double value = strtod_l(text, &end, locale);
     int complete = end == text + s.len;
-    if (text != local)
+    if (after)
+        text[s.len] = replaced;
+    else if (text != local)
         free(text);
     if (!complete)
         return BX_INVALID;
@@ -73,12 +79,12 @@ bx_status bx_parse_f64(bx_slice s, double *result)
     locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
     if (!locale)
         return BX_NOMEM;
-    bx_status status = decimal_parse(s, locale, result);
+    bx_status status = decimal_parse(s, NULL, locale, result);
     freelocale(locale);
     return status;
 }
 
-bx_status bx_decimal_field(bx_slice s, locale_t *locale, double *result)
+static bx_status decimal_field(bx_slice s, uint8_t *after, locale_t *locale, double *result)
 {
     if (!locale)
         return bx_parse_f64(s, result);
@@ -87,7 +93,36 @@ bx_status bx_decimal_field(bx_slice s, locale_t *locale, double *result)
         if (!*locale)
             return BX_NOMEM;
     }
-    return decimal_parse(s, *locale, result);
+    return decimal_parse(s, after, *locale, result);
+}
+
+bx_status bx_decimal_field(bx_slice s, locale_t *locale, double *result)
+{
+    return decimal_field(s, NULL, locale, result);
+}
+
+bx_status bx_number_field(bx_slice field, uint8_t *after, locale_t *locale, bx_value *out)
+{
+    if (!field.len)
+        return BX_INVALID;
+    bx_status status = bx_value_parse(field, BX_TYPE_I64, out);
+    if (status == BX_OK)
+        return status;
+    if (!memchr(field.data, '.', field.len) && !memchr(field.data, 'e', field.len) &&
+        !memchr(field.data, 'E', field.len)) {
+        if (status != BX_OVERFLOW || field.data[0] == '-')
+            return status;
+        if (field.data[0] == '+') {
+            ++field.data;
+            --field.len;
+        }
+        return bx_value_parse(field, BX_TYPE_U64, out);
+    }
+    double value;
+    status = decimal_field(field, after, locale, &value);
+    if (status == BX_OK)
+        *out = (bx_value){.type = BX_TYPE_F64, .as.f64 = value};
+    return status;
 }
 
 bx_status bx_add_numeric_field(bx_moments *acc, bx_slice field, bx_slice missing_token,
@@ -100,7 +135,7 @@ bx_status bx_add_numeric_field(bx_moments *acc, bx_slice field, bx_slice missing
         return BX_OK;
     }
     double value;
-    bx_status status = decimal_parse(field, locale, &value);
+    bx_status status = decimal_parse(field, NULL, locale, &value);
     return status == BX_OK ? bx_add_finite(acc, value) : status;
 }
 

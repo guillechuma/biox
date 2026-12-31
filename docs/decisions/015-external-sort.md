@@ -1,7 +1,8 @@
 # ADR 015 — Sort tables within a memory limit
 
 **Status:** Accepted for 0.x ([S2](../milestones/003-sorting.md),
-[study](../research/004-sorting.md)). Not implemented.
+[study](../research/004-sorting.md)). The library part is implemented (S3);
+`bx sort` is not (S4).
 
 **Decision.** Sort delimited tables in-process and serially, with a stable
 merge sort in one fixed block of memory. Rows that do not fit go to temporary

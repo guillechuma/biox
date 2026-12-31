@@ -15,32 +15,6 @@ static bx_slice trim(bx_slice s)
     return s;
 }
 
-/* A numeric predicate allows any numeric field. Integer tokens stay exact,
-   including when the other operand is a decimal. Reuse one locale per scan. */
-static bx_status number(bx_slice field, locale_t *locale, bx_value *out)
-{
-    if (!field.len)
-        return BX_INVALID;
-    bx_status status = bx_value_parse(field, BX_TYPE_I64, out);
-    if (status == BX_OK)
-        return status;
-    if (!memchr(field.data, '.', field.len) && !memchr(field.data, 'e', field.len) &&
-        !memchr(field.data, 'E', field.len)) {
-        if (status != BX_OVERFLOW || field.data[0] == '-')
-            return status;
-        if (field.data[0] == '+') {
-            ++field.data;
-            --field.len;
-        }
-        return bx_value_parse(field, BX_TYPE_U64, out);
-    }
-    double value;
-    status = bx_decimal_field(field, locale, &value);
-    if (status == BX_OK)
-        *out = (bx_value){.type = BX_TYPE_F64, .as.f64 = value};
-    return status;
-}
-
 static bx_status literal(bx_slice token, bx_value *out)
 {
     if (!token.len)
@@ -59,7 +33,7 @@ static bx_status literal(bx_slice token, bx_value *out)
     }
     if (bx_value_parse(token, BX_TYPE_BOOL, out) == BX_OK)
         return BX_OK;
-    return number(token, NULL, out);
+    return bx_number_field(token, NULL, NULL, out);
 }
 
 bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out)
@@ -174,7 +148,7 @@ bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
             else if (type == BX_TYPE_BOOL)
                 status = bx_value_parse(field, type, &value);
             else
-                status = number(field, &locale, &value);
+                status = bx_number_field(field, NULL, &locale, &value);
         }
         int matches;
         if (status == BX_OK)
