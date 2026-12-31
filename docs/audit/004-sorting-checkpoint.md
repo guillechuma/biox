@@ -1,36 +1,47 @@
 # Sorting checkpoint
 
-**Revision:** `78f161bb94753c808ed71c485d661a23f0efe3fe`. Where noted, compared
-with `629875e`, from before the milestone. Assessed 2026-12-31 for
+**Revisions:** `78f161bb94753c808ed71c485d661a23f0efe3fe` for `test`, `sanitize`
+and all measurements, compared where noted with `629875e`, from before the
+milestone. `61e6af63c17042d489deecbbd632619d4740b4b3` for `fuzz`: it only adds a
+feature macro to `tests/fuzz_sort.c`. Assessed 2026-12-31 for
 [S5](../milestones/003-sorting.md#s5--checkpoint).
 
 **Recommendation: close the milestone.** The acceptance checks for S3 and S4
 hold where they were measured, and no defect was found in sorting. Two
 [open items](#open-items-outside-this-milestone) concern other commands. At equal
 memory limits and with identical output, `bx sort` used 0.29–0.55× the CPU of
-Apple sort and 0.45–0.66× that of GNU sort with one thread, but 0.96× for long
-keys that share a prefix. The maintainer decides.
+Apple sort and 0.45–0.66× that of GNU sort with one thread. With long keys that
+share a prefix, it is only about as fast as GNU sort. The maintainer decides.
 
-**Platform coverage is thinner than at the last checkpoint.** Installing
-compilers in containers was not authorized when this was written. Clang on Linux
-ARM64 and GCC on x86-64 have therefore never run this code, and x86-64 has no
-sanitizer or fuzzing run at all.
+**GCC and Clang have now both run this code on Linux ARM64 and on emulated
+x86-64.** The oldest glibc was 2.34 (2.28 is the target) and the oldest zlib
+1.2.11 (the minimum). On emulated x86-64, `test` and `sanitize` count as failed:
+Rosetta breaks one kind of check, (c), and everything else passes. A physical
+x86-64 host has never run this code.
+
+**One defect was found and fixed, in a test.** The sort fuzz target had never
+been built on Linux, and `make fuzz` failed there, because `tests/fuzz_sort.c`
+used `fmemopen` without asking glibc to declare it. The library and `bx` were
+not affected.
 
 | When | Condition |
 | --- | --- |
-| Before a release, better now | Run the unmeasured Linux cells below in containers. |
 | Before a release | Run `make test`, `make sanitize` and `make fuzz` on a physical x86-64 host, as the [last checkpoint](003-compressed-input-checkpoint.md) already requires. |
 
-This is one run per cell by the session that wrote this report, not a release
-certification.
+This is one run per cell by the session that wrote this report, except where a
+rerun is noted. It is not a release certification.
 
 ## Platforms
 
 Every target of every cell used a fresh `git archive` export and default flags.
-No build printed a warning. `test` is plain `make test`. For `sanitize` and
-`fuzz`, a script ran the commands that `make` prints for the target, up to four
-at a time. Fuzzing is 10,000 runs of each of three targets with random seeds.
-Containers ran unprivileged and without network, from local images only.
+No build printed a warning, apart from the errors of the failed fuzz builds.
+`test` and `fuzz` are the plain `make` targets. For `sanitize`, a script ran the
+commands that `make` prints for the target, up to four at a time. Fuzzing is
+10,000 runs of each of three targets with random seeds.
+
+Containers used local images. Where a compiler was missing, it was installed
+from the distribution's servers in a throwaway container with nothing of the
+project in it. Project code ran unprivileged and without network.
 
 | Target | Compiler | libc / SDK | Make | zlib | test | sanitize | fuzz | Leak control |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -38,9 +49,14 @@ Containers ran unprivileged and without network, from local images only.
 | same, not Tier 1 | Homebrew Clang 22.1.8 | SDK 27.0 | 3.81 | 1.2.12 | not run | pass | pass | reported |
 | Linux ARM64 | GCC 14.2.0 | glibc 2.41 | 4.4.1 | 1.3.1 (a) | pass | pass | n/a | reported |
 | Linux ARM64 | GCC 12.2.0 | glibc 2.36 | 4.3 | 1.2.13 (a) | pass | pass | n/a | reported |
-| Linux ARM64 | Clang | – | – | – | unmeasured | unmeasured | unmeasured | – |
+| Linux ARM64 | GCC 11.4.0 | glibc 2.35 | 4.3 | 1.2.11 | pass | pass, rerun (e) | n/a | reported |
+| Linux ARM64 | Clang 19.1.7 | glibc 2.41 | 4.4.1 | 1.3.1 | pass | pass | pass | reported |
+| Linux ARM64 | Clang 16.0.6 | glibc 2.36 | 4.3 | 1.2.13 | pass | pass | pass | reported |
 | x86-64, emulated | Clang 22.1.8 | glibc 2.44 | 4.4.1 | 1.3.2 (b) | **fail** (c) | unmeasured | unmeasured | cannot link |
-| x86-64, emulated | GCC | – | – | – | unmeasured | unmeasured | n/a | – |
+| x86-64, emulated | GCC 13.3.0 | glibc 2.39 | 4.3 | 1.3 | **fail** (c) | **fail** (c) | n/a | reported |
+| x86-64, emulated | GCC 11.5.0 | glibc 2.34 | 4.3 | 1.2.11 | **fail** (c) | **fail** (c) | n/a | reported |
+| x86-64, emulated | Clang 18.1.3 | glibc 2.39 | 4.3 | 1.3 | **fail** (c), rerun (e) | **fail** (c) | pass | reported |
+| x86-64, emulated | Clang 22.1.8 | glibc 2.34 | 4.3 | 1.2.11 | **fail** (c) | **fail** (c) | pass, `symbolize=0` (d) | reported (d) |
 | x86-64, physical | GCC and Clang | – | – | – | unmeasured | unmeasured | unmeasured | – |
 
 The leak control is a program that loses 100 blocks on purpose. Apple Clang does
@@ -51,29 +67,58 @@ not report it, so that `sanitize` does not cover leaks. Homebrew Clang needs
 library came from the Mac, 1.3.1 from Homebrew and 1.2.13 from a conda package,
 and a one-line linker script pointed `-lz` to the library.
 
-**(b)** Assembled from four local images: Clang and libc from one; Make, Python
-3.9 and an unmodified zlib 1.3.2 header from the others, mounted read-only. It has
-no sanitizer or fuzzer runtime, so only `make test` could run. A second build in
-a proper image is worth more than this one.
+**(b)** Assembled from four local images before installing was allowed: Clang
+and libc from one; Make, Python 3.9 and an unmodified zlib 1.3.2 header from the
+others. It has no sanitizer or fuzzer runtime, so only `make test` could run.
+The other Clang 22 cell is complete.
 
 **(c) Caused by emulation, not biox.** Rosetta gives a process whose stdin is
-closed its own program file as descriptor 0. This was shown again: a C program
-without biox code found descriptor 0 open on itself, `wc -c <&-` printed a size,
-and `bx inspect <&-` counted the bytes of `bx`. Two checks expect a read error
-there, in `tests/cli_gzip.py` and now also in `tests/cli_sort.py`. `make test` stops at
-the first; everything before it passed. Scratch copies of both suites without
-that one check passed. That is extra evidence, not a pass. Emulated runs are
-evidence of correctness only, never of speed.
+closed its own program file as descriptor 0. This was shown in every x86-64
+image: a C program without biox code found descriptor 0 open on itself,
+`wc -c <&-` printed a size, and `bx inspect <&-` counted the bytes of `bx`. Two
+checks expect a read error there, in `tests/cli_gzip.py` and in
+`tests/cli_sort.py`. `make test` stops at the first; everything before it
+passed. In all five cells, scratch copies of both suites without that one check
+passed, with sanitizers too where they ran. That is extra evidence, not a pass.
+Emulated runs are evidence of correctness only, never of speed.
+
+**(d)** Also emulation: printing function names breaks under Rosetta in this
+image. The leak control, which has no biox code, and plain `make fuzz` both
+ended with a broken pipe. Both worked with `ASAN_OPTIONS=symbolize=0`, and
+`make fuzz` then passed in full. No other cell needed this for its result.
+
+**(e) Failed first runs, rerun alone from fresh exports.** With GCC 11 on ARM64,
+one `bx freq` call in `sanitize` exceeded its limit of 5 seconds while other
+jobs ran; the rerun passed. Load is probably the cause. With emulated Clang 18,
+`make test` hung in `tests/cli_usage.py` for over two hours: Python was stuck
+starting a child process, and no `bx` process existed. That suite then passed
+six times, and the rerun of `make test` got as far as (c). Python under Rosetta
+is probably the cause. Neither cause is proven.
+
+**Fuzzing on Linux.** At `78f161b`, `make fuzz` failed with all four Linux Clang
+versions, because the sort target did not build. It had been built only on
+macOS, where the declaration is always visible. The results in the table are for
+the fix, `61e6af6`, on macOS too, where `make test` with Apple Clang was also
+repeated and passed.
 
 <details><summary>Images</summary>
 
-- ARM64: GCC 14 in `biox-checkpoint-bench`, a local Debian 13 image without a
-  digest, so this cell cannot be reproduced exactly. GCC 12 in
+- ARM64: GCC 14 and Clang 19 in `biox-checkpoint-bench`, a local Debian 13 image
+  without a digest, so these cells cannot be reproduced exactly. GCC 12 and Clang
+  16 in
   `golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5`.
-- x86-64: a local Ubuntu image with Clang 22, also without a digest; Make from
-  `quay.io/biocontainers/picard:3.5.0--hdfd78af_1`, Python from
+  GCC 11 in
+  `ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f`.
+- x86-64: GCC 13 and Clang 18 in
+  `ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09`.
+  GCC 11 and Clang 22 in
+  `rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4`.
+- x86-64, cell (b): a local Ubuntu image with Clang 22, also without a digest;
+  Make from `quay.io/biocontainers/picard:3.5.0--hdfd78af_1`, Python from
   `quay.io/biocontainers/python:3.9--1`, header from the lxml package in a third
   local image.
+- Installed packages have the versions that the distributions served on
+  2026-12-31.
 
 </details>
 
@@ -123,7 +168,7 @@ total CPU time. Below 1 favors `bx`.
 | Case | Apple sort | GNU sort, one thread | GNU sort, default threads |
 | --- | --- | --- | --- |
 | text | 0.46 / 0.45 | 0.66 / 0.66 | 0.66 / 0.66 |
-| long text | 0.46 / 0.46 | **0.96** / **0.96** | **0.97** / **0.97** |
+| long text | 0.46 / 0.46 | 0.96 / 0.96 (f) | 0.97 / 0.97 (f) |
 | integer | 0.39 / 0.38 | 0.52 / 0.52 | 0.51 / 0.51 |
 | two keys | 0.45 / 0.43 | 0.48 / 0.48 | 0.48 / 0.48 |
 | sorted | 0.44 / 0.44 | 0.45 / 0.45 | 0.46 / 0.46 |
@@ -132,17 +177,18 @@ total CPU time. Below 1 favors `bx`.
 | fits | 0.29 / 0.29 | 0.45 / 0.45 | **1.36** / 0.30 |
 | several passes | 0.46 / 0.44 | 0.53 / 0.53 | 0.50 / 0.50 |
 
-Every median lies outside the noise band of a repeated `sort`, whose median
-ratios were 0.96–1.03.
+**(f)** About equal, see below. Every other median lies outside the noise band of a
+repeated `sort`, whose median ratios were 0.96–1.03.
 
 **Where `sort` is better, or close:**
 
 - **With threads and enough memory, GNU sort finishes first:** 0.29 against
   0.40 s when all rows fit, for 3.35× the CPU. In the cases that spilled, its
   threads did not help.
-- **With long keys that share a prefix, GNU sort is nearly as fast:** `bx` was
-  only 4% ahead, just outside the noise band of 0.974–0.993. The prefix decides
-  nothing there. On macOS `bx` kept its lead.
+- **With long keys that share a prefix, GNU sort is about as fast:** the ratio was
+  0.96–0.99 in four series, the one above and three that the reviewer repeated,
+  and the noise band moved by as much. The 8-byte prefix decides nothing there. On
+  macOS `bx` kept its lead.
 - **With several merge passes, `bx` needs about twice the disk:** 2.04× the
   input against 1.09× (Apple) and 1.17× (GNU). This is the documented cost of
   alternating between two files.
@@ -237,10 +283,10 @@ It stays flat, at the limit plus at most 1.7 MiB.
 Identical output in 13,295 random runs of the eight older commands on small
 inputs, including usage errors, with the same diagnostics and exit codes. **None
 of their 1,724 `filter` runs got past a usage error**, so I compared 6,000 more
-that all did, on tables with integers up to 2^64−1, decimals, missing values and bad
-numbers. None differed: 4,967 exited 0, of which 2,898 kept rows and 1,829 kept
-only some, and 1,033 exited 3, of which 388 for an invalid number. The timed runs
-below also matched.
+that all did (seeds 101 and 102), on tables with integers up to 2^64−1, decimals,
+missing values and bad numbers. None differed: 4,967 exited 0, of which 2,898 kept
+rows and 1,829 kept only some, and 1,033 exited 3, of which 388 for an invalid
+number. The timed runs below also matched.
 
 Median ms; per-round wall ratios, 15 rounds on the 48 MiB file. "Copy" is a
 second build of the old revision, without its lowest and highest ratio.
@@ -265,15 +311,16 @@ found. 300 rounds, median ratio with a bootstrap 95% interval:
 | Linux, `head -n 10` | 1.002 [0.994, 1.011] | 1.000 [0.992, 1.016] | 1.007 [1.000, 1.014] | 1.002 [0.992, 1.011] |
 
 By the rule, a slowdown in the wall time of `head` is not established. The cause
-was not tested. It comes on top of the
-0.02 ms accepted at the last checkpoint.
+was not tested. The slowdown comes on top of the 0.02 ms accepted at the last
+checkpoint.
 
 ## Acceptance checks for S3 and S4
 
-"Suites" are `make test` on macOS and Linux ARM64 and `make sanitize` with both
-macOS compilers and with GCC on Linux ARM64. On emulated x86-64 the same tests
-passed without sanitizers, up to (c). "Reviews" are the separate S3 and S4
-reviews, which ran before this checkpoint and mostly on macOS.
+"Suites" are `make test` with Apple Clang on macOS and with GCC and Clang on
+Linux ARM64, and `make sanitize` with these and with Homebrew Clang. On emulated
+x86-64 the same tests passed up to (c), with sanitizers too. "Reviews" are the
+separate S3 and S4 reviews, which ran before this checkpoint and mostly on
+macOS.
 
 | Check | Verdict | Evidence and scope |
 | --- | --- | --- |
@@ -282,26 +329,28 @@ reviews, which ran before this checkpoint and mostly on macOS.
 | Memory (G04) | holds | Flat from 2 to 20 times the limit, on both hosts, above. Rows near the longest length were checked for acceptance and refusal, not for RSS here. |
 | Failure coverage (G08) | holds, by injection | Suites: each allocation, create, unlink, write, read and close failed in turn. Flush and seek cannot fail separately, as `pread` and `pwrite` use neither. Also through `bx`: allocations and the close of stdout. Real full disks were tried in S3 and S4 on Linux. No real I/O error or file system that fails on close was available. |
 | Cleanup | holds, with the stated gap | Suites: 28 kills at chosen calls. Reviews and S3: random kills. The only file ever left was one empty one, from a kill between create and unlink, as ADR 015 says. |
-| Memory safety | holds on ARM64 | Sanitizers above, leak detection on both systems, and the fuzz target that compares limits (Homebrew Clang on macOS only). Unmeasured on x86-64. |
+| Memory safety | holds on ARM64 | Sanitizers above, leak detection on both systems, and the fuzz target that compares limits, on macOS and Linux. On emulated x86-64 fuzzing passed, and the sanitizers found nothing up to (c). Unmeasured on physical x86-64. |
 | Unchanged paths | holds | Identical results, above. The check asks for results only; startup on macOS is slightly slower. |
 
-G07: macOS ARM64 passes. Linux ARM64 passes with GCC and is unmeasured with
-Clang. Linux x86-64 is unmeasured natively.
+G07: macOS ARM64 passes. Linux ARM64 passes with GCC and Clang. Linux x86-64 has
+only emulated runs, which fail (c), and is unmeasured on physical hardware,
+which a release needs.
 
 ## Does this change ADR 015?
 
 **No.** The rule fixed before timing would have contradicted the ADR's cost
-argument if `bx` had needed over 1.5× the CPU of one-thread `sort` in any case,
-or peaked more than 4 MiB above the limit. The worst were 0.96× and 1.7 MiB.
-Temporary space, the memory outside the limit and the kill gap are as documented.
+argument if `bx` had needed over 1.5× the CPU of one-thread `sort` in any case, or
+peaked more than 4 MiB above the limit. The worst were 0.99×, in one of the series
+with long keys, and 1.7 MiB. Temporary space, the memory outside the limit and the
+kill gap are as documented.
 
 The ADR quotes CPU ratios of the prototype. The product's cover more cases and
 reach higher: 0.29–0.55 against the ADR's 0.32–0.40 for Apple sort, with seven of
-nine cases above that range, and 0.45–0.96 against 0.56–0.74 for GNU sort, where
-only long text is above it. The decision does not rest on the difference. GNU
-sort's lead with threads is a fact for a later decision on threads
-([ADR 010](../decisions/010-explicit-parallelism.md)), not a reason to reopen
-this one: no real workload is known to be limited by sorting.
+nine cases above that range, and 0.45–0.66 against 0.56–0.74 for GNU sort, except
+0.96–0.99 for long text. The decision does not rest on the difference. GNU sort's
+lead with threads is a fact for a later decision on threads
+([ADR 010](../decisions/010-explicit-parallelism.md)), not a reason to reopen this
+one: no real workload is known to be limited by sorting.
 
 ## Open items outside this milestone
 
@@ -333,10 +382,9 @@ except in S2.
 - S0 had no worker, and the coordinator's time was not logged separately. Its
   approval covered S1.
 - S1's check found two gaps: line length and the list of runs were not limited.
-- S2 was drafted in under a minute. Its 12 minutes run from start to acceptance and
-  so include waiting for the maintainer. Its approvals were for
-  the study and draft, and for the ADR and starting S3. The seven decisions came
-  in one answer.
+- S2 was drafted in under a minute. Its 12 minutes run from start to acceptance
+  and so include waiting for the maintainer. Its approvals were for the study and
+  draft, and for the ADR and starting S3. The seven decisions came in one answer.
 - S3's approval covered the fixes, the merge and starting S4. Six choices beyond
   the ADR were accepted with it and are not counted as decisions. S4's approval
   covered the fixes, the merge and starting S5.
@@ -346,10 +394,9 @@ except in S2.
 
 ## Unmeasured
 
-- Clang on Linux ARM64; GCC, sanitizers and fuzzing on x86-64, even emulated.
-  Physical x86-64: every check, and all speed.
+- **Physical x86-64: every check, and all speed.** Required before a release.
 - Apple Clang fuzzing and leak detection, Apple Clang 14, a macOS 12 runtime,
-  glibc older than 2.36 with this code, separate ARM64 Linux hardware.
+  glibc 2.28 to 2.33, separate ARM64 Linux hardware.
 - Timing of other combinations of key, order, row length and limit; more than two
-  keys, decimal keys, files over 48 MiB, cold files, slow or
-  network disks, output to a disk, compressed input, real data.
+  keys, decimal keys, files over 48 MiB, cold files, slow or network disks, output
+  to a disk, compressed input, real data.
