@@ -104,8 +104,8 @@ Settled in S4:
 - **Closed stdout** is exit 4 before the input is opened, even if there would be
   no output. A temporary file could otherwise take its descriptor.
 - **Closing stdout** is the last step on success, and a failure is exit 4. Some
-  file systems report a failed write only then. If another process still has the
-  file open, `bx` cannot see such an error.
+  file systems report a failed write only then. If another process or stderr
+  (`2>&1`) still has the file open, `bx` cannot see such an error.
 
 ## Implementation
 

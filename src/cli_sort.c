@@ -91,7 +91,8 @@ int cli_sort_check_open(FILE *out)
 
 /* Some file systems report a failed write only when the file is closed. That
    can take the last reference to it, so closing a duplicate is not enough. If
-   another process still has the file open, bx cannot see such an error.
+   another process or stderr (2>&1) still has the file open, bx cannot see such
+   an error.
    After EINTR the descriptor is released all the same. */
 int cli_sort_close(FILE *out)
 {
