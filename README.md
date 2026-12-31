@@ -565,7 +565,9 @@ int main(void)
   before `chr2`. Missing values come last, in both directions. Rows that are
   equal on every key keep their input order.
 - **Memory.** `memory` is at least 1 MiB and covers everything but the table
-  reader. A larger limit costs nothing for small inputs.
+  reader. Small inputs use only a little of a large limit. But all of it is
+  reserved at the start, which can fail with `BX_NOMEM` where the system
+  accounts for memory strictly.
 - **Long rows.** A row may take just under half of `memory`; `biox.h` has the
   exact formula. A longer one is refused while it is being read.
 - **Temporary files.** Rows that do not fit go to at most two private files in

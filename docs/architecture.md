@@ -211,7 +211,9 @@ like the number, and then what rounding lost. This orders like `bx_compare`.
 
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
 compile it with a smaller minimum, run list and buffers, because filling a list
-of 1,024 runs takes about 1 GB of ordinary rows at 1 MiB. Nothing else differs.
+of 1,024 runs at 1 MiB takes about 0.45 GB of 48-byte rows (calculated). A 17 KB
+input also fills it if one key is repeated 20,000 times, but that took 10 s.
+Nothing else differs.
 
 ## Adding operations
 

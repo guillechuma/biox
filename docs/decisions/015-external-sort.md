@@ -30,11 +30,11 @@ files. This is the first class D operation of
 | Topic | Rule |
 | --- | --- |
 | Memory limit | Covers all that the sort holds: rows, header copy, keys, index, scratch, buffers and the list of runs. At least 1 MiB. `bx` defaults to 256 MiB. It is a ceiling: small inputs touch little of it. |
-| Outside the limit | The table reader, documented separately: up to about 3× the longest row, 16–32 bytes per column (more while growing) and the header names. Normally under 2 MiB with the program itself, but tens of MiB or more for rows with millions of columns. |
+| Outside the limit | The table reader, documented separately: up to about 3× the longest row, 16–32 bytes per column (more while growing) and the header names. Also the C locale for numeric keys. Normally under 2 MiB with the program itself, but tens of MiB or more for rows with millions of columns. |
 | Longest row | Just under half the limit. Longer lines are `BX_LIMIT` while being read, not after, whether or not the rest would fit. S3 documents the exact formula. |
 | Temporary space | None if the rows fit. Otherwise the input plus a length per row, 1–2 bytes for rows under 16 KB, or twice that if several merge passes are needed. |
 | Bad input | No output. All input is read and checked before the first byte is written. |
-| Failure in the final merge | A failed read of temporary storage, or a failed write of the output, can follow partial output. |
+| Failure in the final merge | A failed read of temporary storage, or a failed write of the output, can follow partial output. A failed close of a temporary file is `BX_TEMP` after complete output. |
 | Killed | No temporary file remains, except possibly one empty file if the kill lands between creating and unlinking it. |
 
 ## Library
@@ -62,8 +62,8 @@ bx_status bx_sort(bx_table *table, const bx_sort_key *keys, size_t count,
 - **Use.** Like `bx_filter`: consumes a fresh table, writes to a borrowed
   stream that the caller flushes and closes, and frees all it allocated on any
   return. Row and column diagnostics stay in the table.
-- **Checked before reading:** no keys, less than 1 MiB of memory
-  (`BX_INVALID`), a name without a header (`BX_NO_HEADER`), or a numeric key
+- **Checked before reading:** no keys, less than 1 MiB of memory or an empty
+  `temp_dir`, which would mean `/` (`BX_INVALID`), a name without a header (`BX_NO_HEADER`), or a numeric key
   without nearest rounding (`BX_FENV`).
 - **Line cap.** During the call the sort lowers the cap of the table's
   `bx_lines` to its longest row, and restores the caller's cap on return. A
@@ -110,8 +110,10 @@ Output is bytes, so there is no `--json`, as with `select` and `filter`.
 - The list of runs has a fixed size. When it is full, merge runs before reading
   more input. The study did not prototype this or the line cap, so S3 tests
   both, including with a very small list.
-- At most two temporary files, made with `mkstemp` and unlinked at once, mode
-  600, close-on-exec, used through `pread` and `pwrite`. `EINTR` is retried.
+- At most two temporary files, made with `mkostemp` and `O_CLOEXEC`, so that
+  close-on-exec has no gap, and unlinked at once. Mode 600, used through `pread`
+  and `pwrite`. `EINTR` is retried, except from `close`: the descriptor is then
+  already released, so it counts as closed.
 - Share the number parser that is now private to `src/filter.c`.
 
 ## Why
@@ -145,6 +147,8 @@ Output is bytes, so there is no `--json`, as with `select` and `filter`.
 
 - No existing signature, flag, exit code or JSON field changes. Discovery gains
   a command. Code that switches on every status needs one more case.
+- The library now needs 64-bit `size_t` and file offsets. It no longer builds on
+  32-bit systems, which [ADR 008](008-platform-support.md) already excludes.
 - Temporary files hold unencrypted input data. They are private and have no
   name, but sensitive data should use a suitable `--temp-dir`.
 - Where memory is strictly accounted, reserving 256 MiB can fail even for a

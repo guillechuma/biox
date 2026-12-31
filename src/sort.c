@@ -42,7 +42,7 @@ static size_t longest_row(size_t memory, size_t count)
     _Static_assert(sizeof(size_t) == 8, "a key takes 2 * 16 + 8 bytes for two rows");
     size_t fixed = (SORT_RUNS_MAX * sizeof(sort_run) + SORT_BUFFER_MAX) / 2 + 1024;
     size_t room = memory / 2 - fixed;
-    return count < room / 20 ? room - 20 * count : 0;
+    return count <= room / 20 ? room - 20 * count : 0;
 }
 
 /* The block holds the key columns, the list of runs, the write buffer, and then

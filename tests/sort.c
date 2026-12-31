@@ -158,6 +158,26 @@ static void arguments(void)
     assert(!fclose(in) && !fclose(out));
 }
 
+/* A table that a caller has begun to read is refused, although its status is
+   still BX_OK: the rows already read would be missing. */
+static void partly_read(void)
+{
+    FILE *in = tmpfile(), *out = tmpfile();
+    assert(in && out && fputs("b\na\n", in) >= 0);
+    rewind(in);
+    bx_reader reader = bx_reader_init(in, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 100);
+    bx_table table = bx_table_init(&lines, '\t', 0);
+    const bx_sort_options options = {.memory = MIB};
+    assert(bx_table_next(&table) == BX_OK && table.status == BX_OK);
+    assert(bx_sort(&table, &by_text, 1, &options, out) == BX_INVALID && !ftell(out));
+    assert(table.line == 1 && table.status == BX_OK && lines.max_bytes == 100);
+    assert(bx_table_next(&table) == BX_OK && bx_slice_equal(table.raw, text("a\n")));
+    bx_table_free(&table);
+    bx_lines_free(&lines);
+    assert(!fclose(in) && !fclose(out));
+}
+
 static void diagnostics(void)
 {
     const bx_sort_key second = {.column = {.index = 1}, .numeric = 1};
@@ -300,6 +320,43 @@ static void many_keys(const char *dir)
     assert(!fclose(in));
 }
 
+/* The formula also holds where it leaves only a few bytes, or none. There the
+   keys fill the block, so that a few such rows already need merging. */
+static void most_keys(const char *dir)
+{
+    const struct { size_t memory, count, most; } edges[] = {
+        {MIB, 23705, 12}, {MIB, 23706, 0}, {MIB + 16, 23705, 20}, {MIB + 16, 23706, 0},
+        {MIB + 18, 23706, 1}, {MIB + 18, 23707, 0}
+    };
+    for (size_t i = 0; i < sizeof edges / sizeof *edges; ++i) {
+        const size_t count = edges[i].count, most = edges[i].most;
+        assert(!most || longest(edges[i].memory, count) == most);
+        bx_sort_key *keys = malloc(count * sizeof *keys);
+        assert(keys);
+        for (size_t k = 0; k < count; ++k)
+            keys[k] = by_text;
+        for (size_t over = 0; over < 2; ++over) {
+            size_t len = most + over;
+            if (!len)
+                continue;
+            const size_t rows[] = {len, len, len, len, len};
+            rows_source source = {.rows = rows, .count = 5};
+            bx_reader reader = {.scratch = scratch, .capacity = sizeof scratch,
+                                .source = next_rows, .context = &source};
+            outcome r = run(reader, 0, SIZE_MAX, keys, count, edges[i].memory, dir);
+            if (over) {
+                assert(r.status == BX_LIMIT && r.table == BX_LIMIT && !r.line);
+            } else {
+                assert(r.status == BX_OK && r.len == 5 * len);
+                for (size_t j = 0; j < 5; ++j) /* rows were in descending order */
+                    assert(r.data[j * len] == (len == 1 ? '\n' : (char)('5' + j)));
+            }
+            free(r.data);
+        }
+        free(keys);
+    }
+}
+
 enum { ROWS = 60000 };
 
 /* Row i holds the number at(i). Check that output is the numbers in order, and
@@ -376,6 +433,13 @@ static void failures(const char *dir)
         assert(count == 20 || (r.error == ENOENT && r.table == BX_OK && !r.len));
         free(r.data);
     }
+    /* Longer than the whole block, so that sanitizers see an unchecked copy. */
+    static char deep[2 * MIB];
+    memset(deep, 'd', sizeof deep - 1);
+    rows_source source = {.rows = rows, .count = 200};
+    outcome r = run_rows(&source, 0, &by_text, MIB, deep);
+    assert(r.status == BX_TEMP && r.error == ENAMETOOLONG && r.table == BX_OK && !r.len);
+    free(r.data);
 }
 
 static void pipes(void)
@@ -399,11 +463,13 @@ int main(void)
     char dir[] = "/tmp/biox-sort-XXXXXX";
     assert(mkdtemp(dir));
     arguments();
+    partly_read();
     diagnostics();
     longest_rows(dir);
     early_refusal(dir);
     smaller_cap(dir);
     many_keys(dir);
+    most_keys(dir);
     check_order(ascending, ROWS, dir);
     check_order(descending, ROWS, dir);
     check_order(shuffled, ROWS, dir);
