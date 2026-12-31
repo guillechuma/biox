@@ -15,9 +15,9 @@ arguments: classify the whole token as a position or name, then convert.
 | Inference | `schema.c` | Single-field classification and whole-table inference |
 | Numbers | `numeric.c`, `moments.c`, `groups.c` | Signed and decimal parsing, numeric streams, mergeable and grouped summaries |
 | Tables | `table.c` | Row iteration, structural checks, name lookup and projection |
-| Sorting | `sort.c`, `sort_order.c`, `sort_rows.c`, `sort_runs.c`, `sort_temp.c` | Sort tables in a fixed amount of memory, with temporary files. Library only so far |
+| Sorting | `sort.c`, `sort_order.c`, `sort_rows.c`, `sort_runs.c`, `sort_temp.c` | Sort tables in a fixed amount of memory, with temporary files |
 | Operations | `text.c`, `freq.c` | Inspect, head, aggregate and rank frequencies |
-| Presentation | `cli.c`, `cli_report.c`, `cli_table.c` | Flags, files, diagnostics, JSON and human output |
+| Presentation | `cli.c`, `cli_report.c`, `cli_table.c`, `cli_sort.c` | Flags, files, diagnostics, JSON and human output |
 
 ## Frequency counting as an example
 
@@ -170,9 +170,8 @@ existing result only after the entire scan succeeds.
 
 ## Sorting
 
-`bx_sort` follows [ADR 015](decisions/015-external-sort.md). `bx` has no sort
-command yet. All state is in one block of the size the caller chose. From its
-start it holds:
+`bx_sort` follows [ADR 015](decisions/015-external-sort.md). All state is in one
+block of the size the caller chose. From its start it holds:
 
 | Part | Bytes |
 | --- | --- |
@@ -209,11 +208,21 @@ the limit in `biox.h`, rounded down to a simple formula.
 like the number, and then what rounding lost. This orders like `bx_compare`.
 `bx_number_field` in `numeric.c` parses for both filters and sorts.
 
+**CLI.** `cli_sort.c` holds what only `bx sort` needs. It alone reads `TMPDIR`.
+
+- If stdout is closed, `bx sort` stops before opening anything. A temporary file
+  would otherwise get descriptor 1, and the output would overwrite it. C callers
+  must also pass an open stream.
+- After the flush it closes a copy of the descriptor, because some file systems
+  report a failed write only then. Other commands only flush.
+
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
 compile it with a smaller minimum, run list and buffers, because filling a list
 of 1,024 runs at 1 MiB takes about 0.45 GB of 48-byte rows (calculated). A 17 KB
 input also fills it if one key is repeated 20,000 times, but that took 10 s.
-Nothing else differs.
+Nothing else differs. `cli_sort.py` compares `bx` with the same model as
+`sort_model.py`. Repeating a key thousands of times gives it several merge passes
+at 1 MiB.
 
 ## Adding operations
 

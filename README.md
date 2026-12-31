@@ -53,14 +53,15 @@ bx: x.gz: corrupt compressed input
   and then stop. Any other damage, any other extra bytes and input that is not
   gzip are corrupt. Plain gzip cut exactly between members is a valid file, so
   that cut goes unnoticed.
-- Reports print nothing on failure. `head`, `select` and `filter` may already
-  have written rows, because a checksum follows the data that it covers. For
-  the same reason, a bad row can be reported before a later checksum error.
+- Reports print nothing on failure, and `sort` prints nothing if its input is
+  damaged. `head`, `select` and `filter` may already have written rows, because
+  a checksum follows the data that it covers. For the same reason, a bad row can
+  be reported before a later checksum error.
 - `head` does not check input past the point where it stops.
 - `head --gzip` reads ahead, so a program that shares its stdin does not
   continue right after the lines shown. Without `--gzip` it does if stdin is a
   regular file, but not if it is a pipe.
-- `bx` has no limit on line length, and a 64 KiB file can hold one 64 MiB
+- Only `sort` limits the length of a line, and a 64 KiB file can hold one 64 MiB
   line. Every command but `inspect` and `head` must hold a whole line in memory.
   Limit the memory of the process for untrusted input, or cap lines
   [in C](#read-gzip-and-bgzf).
@@ -179,6 +180,74 @@ In C, parse a borrowed expression with `bx_predicate_parse` and pass it to
 `bx_filter` with a fresh `bx_table`, a missing-marker slice and output stream.
 For individual typed scalars use `bx_value_parse`, `bx_compare` and
 `bx_predicate_test`. Keep the expression alive while using its predicate.
+
+## Sort rows
+
+```sh
+printf 'chrom\tstart\nchr2\t5\nchr1\t30\nchr1\tNA\nchr1\t4\n' |
+    ./bx sort --header --text chrom --number start
+```
+
+```text
+chrom	start
+chr1	4
+chr1	30
+chr1	NA
+chr2	5
+```
+
+Give at least one key. Later keys break ties, in the order of the options:
+
+| Key | Order |
+| --- | --- |
+| `--text COLUMN` | Unsigned bytes, ascending. So `chr10` comes before `chr2`. |
+| `--number COLUMN` | Numbers as in [`filter`](#filter-rows), ascending: integers are exact, and `1`, `01` and `1.0` are equal. |
+| `--text-desc COLUMN`, `--number-desc COLUMN` | The same, descending |
+
+A column is a 1-based position, or a name with `--header`. `-d`, `--missing` and
+`--gzip` work as in `filter`.
+
+- **Ties.** Rows that are equal on every key keep their input order.
+- **Missing values** are empty fields and the exact marker `NA`. They come last in
+  both directions, **for text too**: a text value `NA` sorts after `z`. Use
+  `--missing ''` if `NA` is an ordinary value, such as a country code.
+- **Bytes** of the rows do not change. One line ending is added if the last input
+  row has none and another row now follows it.
+- **Errors.** All input is read and checked before the first row is written. A bad
+  number, an uneven row or an unknown column therefore gives exit 3 and no
+  output. Only a failure of the output or of temporary storage can follow
+  partial output.
+
+**When to use it instead of `sort`.** `sort` accepts `abc` as a number and a column
+that does not exist, with exit 0. It has no option to keep a header first, and
+it puts missing values first. Use `sort` for `chr2` before `chr10` (`sort -V`), to
+remove duplicates, or for lines that are not a table.
+
+### Memory and temporary files
+
+```sh
+./bx sort --header --number-desc score --memory 2G --temp-dir /scratch big.tsv
+```
+
+- **`--memory SIZE`** is a limit, not a reservation of real memory: a small input
+  uses little of it. The default is `256M` and the least is `1M`. Write bytes, or
+  use `K`, `M` or `G` for powers of 1024. If the system refuses to set the limit
+  aside, you get `out of memory` even for a small input: use a smaller one.
+- **Not in the limit** is the current row, held up to three times, and 16–32
+  bytes per column. That is little, except for rows with millions of columns: they
+  can take tens of MiB or more on top.
+- **Long rows.** A row can take just under half of the limit. A longer one exits 1
+  and names its line. Use a larger `--memory`.
+- **`--temp-dir DIR`** receives the rows if they do not all fit. The default is
+  `TMPDIR` if it is set and not empty, otherwise `/tmp`. Allow about the size of the
+  uncompressed input, or twice that under a small limit. If the directory cannot
+  be used, `bx` exits 4 and says why. If the rows fit, it is never touched.
+- **Private data.** Temporary files hold your rows **unencrypted**. Only your user
+  can open them and they have no name, so nothing remains after a failure or a
+  kill, except possibly one empty file. For sensitive data, choose a directory
+  on suitable storage.
+
+In C, use [`bx_sort`](#sort-a-table).
 
 ## Check pipelines
 
@@ -529,8 +598,8 @@ the last piece, or with an empty input afterwards. Without it you never get
 ### Sort a table
 
 `bx_sort` writes the rows of a table in order, within a memory limit that you
-choose. `bx` has no sort command yet. This program sorts standard input by the
-column `chrom`, then by `start` as a number:
+choose. [`bx sort`](#sort-rows) is built on it. This program sorts standard input
+by the column `chrom`, then by `start` as a number:
 
 ```c
 #include "biox.h"

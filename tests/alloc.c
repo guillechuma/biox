@@ -2,7 +2,7 @@
    column list, gzip source and bx --gzip command in turn (G08), and every read
    of the last two. The Makefile compiles their sources for this test with the
    allocator, locale, read(2) and inflateInit2_ calls renamed to the wrappers
-   below. zlib allocates through the library, so its allocations fail too.
+   below, and close(2) in cli_sort.c. zlib allocates through the library, so its allocations fail too.
    Those inside libc are not counted. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -96,6 +96,17 @@ ssize_t test_read(int fd, void *data, size_t size)
         return -1;
     }
     return read(fd, data, size);
+}
+
+/* As a file system that reports a failed write only on close. */
+static int bad_close;
+int test_close(int fd);
+
+int test_close(int fd)
+{
+    assert(!close(fd));
+    errno = bad_close;
+    return bad_close ? -1 : 0;
 }
 
 /* Stands in for a zlib whose major version differs from the header's. */
@@ -507,6 +518,7 @@ static const char *const commands[][8] = {
     {"stats", "--header", "-c", "2"}, {"stats", "--header", "-c", "n"},
     {"stats", "--header", "-c", "n", "--group-by", "k"},
     {"filter", "--header", "--where", "n >= 1"}, {"select", "-c", "n,1"},
+    {"sort", "--header", "--number-desc", "n", "--text", "1"},
     {"schema", "--header"}, {"validate", "--header"}
 };
 
@@ -594,6 +606,17 @@ static void inject_cli(const char *path, off_t size)
         assert(run_cli(command, path, from_stdin, out, err) == 1 && !*out);
         assert(!strcmp(err, "bx: zlib does not match the version bx was built with\n"));
         other_zlib = 0;
+
+        /* Only sort asks whether stdout can be closed. */
+        int sort = !strcmp(command[0], "sort");
+        bad_close = EIO;
+        assert(run_cli(command, path, from_stdin, out, err) == (sort ? 4 : 0));
+        assert(!strcmp(out, expected));
+        snprintf(message, sizeof message, "bx: cannot write stdout (stdout): %s\n", strerror(EIO));
+        assert(!strcmp(err, sort ? message : ""));
+        bad_close = EINTR; /* closed all the same */
+        assert(run_cli(command, path, from_stdin, out, err) == 0 && !*err);
+        bad_close = 0;
 
         assert(!truncate(path, size - 1));
         assert(run_cli(command, path, from_stdin, out, err) == 3 && (partial || !*out));

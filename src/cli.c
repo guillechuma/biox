@@ -3,6 +3,7 @@
 #endif
 #include "biox.h"
 #include "cli_report.h"
+#include "cli_sort.h"
 #include "cli_table.h"
 #include "selector.h"
 
@@ -20,19 +21,27 @@ static void usage(FILE *out)
           "  bx stats [OPTIONS] [--] [FILE]    Summarize numeric lines or a field\n"
           "      --group-by N|NAME             Summarize -c separately per key\n"
           "      --sample                      Divide variance by n-1 (stats only)\n"
-          "      --missing TOKEN               Stats/schema/filter marker (default NA)\n"
+          "      --missing TOKEN               Stats/schema/filter/sort marker (default NA)\n"
           "      -c, --column N|NAME           1-based position or name with --header\n"
           "  bx filter [OPTIONS] [--] [FILE]   Keep matching rows\n"
           "      --where EXPR                  Required, e.g. 'age >= 30'\n"
           "      Operators: == != < <= > >=    Quote text; use == null for missing\n"
           "  bx select [OPTIONS] [--] [FILE]   Project columns in the listed order\n"
           "      -c, --columns LIST            Required, comma-separated positions/names\n"
+          "  bx sort [OPTIONS] [--] [FILE]     Sort rows; later keys break ties\n"
+          "      --text N|NAME                 Compare as bytes, ascending\n"
+          "      --number N|NAME               Compare as numbers, ascending\n"
+          "      --text-desc N|NAME            As --text, descending\n"
+          "      --number-desc N|NAME          As --number, descending\n"
+          "      At least one key is required. Missing values come last.\n"
+          "      --memory SIZE                 Default 256M, at least 1M; bytes, or with K, M, G\n"
+          "      --temp-dir DIR                For rows that do not fit; default $TMPDIR or /tmp\n"
           "  bx schema [OPTIONS] [--] [FILE]   Infer types and count missing fields\n"
           "  bx validate [OPTIONS] [--] [FILE] Check row widths and optional header\n"
           "  Table options:\n"
           "      -d, --delimiter BYTE          Default tab; no CSV quoting\n"
           "      --header                      First line is a header (implied by named select)\n"
-          "      --json                        Reports only, not select/filter\n"
+          "      --json                        Reports only, not select/filter/sort\n"
           "  Any command above:\n"
           "      --gzip                        Decompress gzip or BGZF input; never detected\n"
           "  bx commands --json                List supported operations\n"
@@ -84,6 +93,23 @@ static void report(const bx_stats *stats, int json)
                stats->bytes, bx_stats_lines(stats), stats->newlines);
 }
 
+/* Check a column argument. Returns NULL, or what is wrong with it. */
+static const char *parse_column(const char *arg, bx_column_ref *column)
+{
+    if (!arg || !arg[0] || arg[0] == '-')
+        return "expected a column number or name";
+    bx_slice token = {(const uint8_t *)arg, strlen(arg)};
+    uint64_t position;
+    if (!selector_is_position(token)) {
+        *column = (bx_column_ref){.name = token};
+        return NULL;
+    }
+    if (bx_parse_u64(token, &position) != BX_OK || !position || position > SIZE_MAX)
+        return "column must be a positive integer in range";
+    *column = (bx_column_ref){.index = (size_t)position - 1};
+    return NULL;
+}
+
 static int finish(int json)
 {
     if (fflush(stdout) || ferror(stdout))
@@ -91,7 +117,8 @@ static int finish(int json)
     return 0;
 }
 
-int main(int argc, char **argv)
+/* The caller frees sorting, whatever the result. */
+static int run(int argc, char **argv, cli_sort *sorting)
 {
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         usage(stdout);
@@ -113,6 +140,9 @@ int main(int argc, char **argv)
              "\"--header\",\"--missing\",\"--gzip\"],\"output\":[\"bytes\"]},"
              "{\"name\":\"select\",\"options\":[\"-c\",\"--columns\",\"-d\",\"--delimiter\","
              "\"--header\",\"--gzip\"],\"output\":[\"bytes\"]},"
+             "{\"name\":\"sort\",\"options\":[\"--text\",\"--number\",\"--text-desc\","
+             "\"--number-desc\",\"--memory\",\"--temp-dir\",\"-d\",\"--delimiter\","
+             "\"--header\",\"--missing\",\"--gzip\"],\"output\":[\"bytes\"]},"
              "{\"name\":\"schema\",\"options\":[\"-d\",\"--delimiter\",\"--header\","
              "\"--missing\",\"--json\",\"--gzip\"],\"output\":[\"text\",\"json\"]},"
              "{\"name\":\"validate\",\"options\":[\"-d\",\"--delimiter\",\"--header\","
@@ -129,7 +159,8 @@ int main(int argc, char **argv)
     int validate = !strcmp(argv[1], "validate");
     int infer = !strcmp(argv[1], "schema");
     int filter = !strcmp(argv[1], "filter");
-    int table = freq || numeric || project || validate || infer || filter;
+    int sort = !strcmp(argv[1], "sort");
+    int table = freq || numeric || project || validate || infer || filter || sort;
     int reports = inspect || freq || numeric || validate || infer;
     bx_predicate predicate = {0};
     int have_where = 0;
@@ -142,6 +173,8 @@ int main(int argc, char **argv)
     int options = 1, json = 0, gzip = 0;
     int sample = 0, grouped = 0;
     bx_column_ref group = {0};
+    bx_sort_key sort_key = {0};
+    const char *problem;
     bx_slice missing = {(const uint8_t *)"NA", 2};
     bx_selection selection = {.column = SIZE_MAX, .delimiter = '\t'};
     uint64_t lines = 10;
@@ -175,7 +208,7 @@ int main(int argc, char **argv)
             if (parsed != BX_OK)
                 return fail(2, "expected COLUMN OP LITERAL after --where; quote text literals", 0);
             have_where = 1;
-        } else if (options && (numeric || infer || filter) && !strcmp(arg, "--missing")) {
+        } else if (options && (numeric || infer || filter || sort) && !strcmp(arg, "--missing")) {
             if (++i == argc || !strncmp(argv[i], "--", 2))
                 return fail(2, "expected a missing-value marker after --missing", json);
             missing = (bx_slice){(const uint8_t *)argv[i], strlen(argv[i])};
@@ -190,23 +223,29 @@ int main(int argc, char **argv)
             int key = !strcmp(arg, "--group-by");
             if (key && grouped)
                 return fail(2, "expected only one --group-by column", json);
-            if (++i == argc || !argv[i][0] || argv[i][0] == '-')
-                return fail(2, "expected a column number or name", json);
-            bx_slice token = {(const uint8_t *)argv[i], strlen(argv[i])};
-            int position = selector_is_position(token);
-            uint64_t column = 0;
-            if (position && (bx_parse_u64(token, &column) != BX_OK || !column || column > SIZE_MAX))
-                return fail(2, "column must be a positive integer in range", json);
+            bx_column_ref column;
+            if ((problem = parse_column(argv[++i], &column)))
+                return fail(2, problem, json);
             if (key) {
                 grouped = 1;
-                if (position)
-                    group.index = (size_t)column - 1;
-                else
-                    group.name = token;
+                group = column;
             } else {
-                name = position ? NULL : argv[i];
-                selection.column = name ? SIZE_MAX : (size_t)column - 1;
+                name = column.name.len ? argv[i] : NULL;
+                selection.column = name ? SIZE_MAX : column.index;
             }
+        } else if (options && sort && cli_sort_key(arg, &sort_key)) {
+            if ((problem = parse_column(argv[++i], &sort_key.column)))
+                return fail(2, problem, 0);
+            bx_status added = cli_sort_add(sorting, sort_key, argc);
+            if (added != BX_OK)
+                return fail(1, bx_status_string(added), 0);
+        } else if (options && sort && !strcmp(arg, "--memory")) {
+            if ((problem = cli_sort_memory(sorting, ++i == argc ? "" : argv[i])))
+                return fail(2, problem, 0);
+        } else if (options && sort && !strcmp(arg, "--temp-dir")) {
+            if (++i == argc || !argv[i][0] || !strncmp(argv[i], "--", 2))
+                return fail(2, "expected a directory after --temp-dir", 0);
+            sorting->temp_dir = argv[i];
         } else if (options && table && (!strcmp(arg, "-d") || !strcmp(arg, "--delimiter"))) {
             if (++i == argc)
                 return fail(2, "missing delimiter", json);
@@ -236,9 +275,11 @@ int main(int argc, char **argv)
 
     if (filter && !have_where)
         return fail(2, "filter requires --where EXPR", 0);
+    if (sort && !sorting->count)
+        return fail(2, "sort requires a key, such as --text COLUMN or --number COLUMN", 0);
     if (grouped && !name && selection.column == SIZE_MAX)
         return fail(2, "--group-by requires a measurement column (-c)", json);
-    if ((name || predicate.name.len || group.name.len) && !selection.header)
+    if ((name || predicate.name.len || group.name.len || sorting->named) && !selection.header)
         return fail(2, "named columns require --header", json);
     if (project && !columns)
         return fail(2, "select requires --columns LIST", 0);
@@ -254,6 +295,10 @@ int main(int argc, char **argv)
     if (numeric && !grouped && name && fegetround() != FE_TONEAREST)
         return fail(1, bx_status_string(BX_FENV), json);
 
+    /* If stdout is closed, a temporary file could take its descriptor and the
+       output would overwrite it. Such a sort cannot succeed anyway. */
+    if (sort && cli_sort_check_open(stdout))
+        return io_error("write stdout", "stdout", errno, 0);
     FILE *in = !path || !strcmp(path, "-") ? stdin : fopen(path, "rb");
     if (!in) {
         int open_errno = errno;
@@ -280,7 +325,7 @@ int main(int argc, char **argv)
     if (table) {
         bx_lines rows = bx_lines_init(&reader, SIZE_MAX);
         status = BX_OK;
-        if (infer || filter || grouped) {
+        if (infer || filter || grouped || sort) {
             bx_table input = bx_table_init(&rows, selection.delimiter, selection.header);
             if (grouped) {
                 bx_column_ref value = {.index = selection.column};
@@ -290,7 +335,12 @@ int main(int argc, char **argv)
                 error_line = input.line;
             } else if (filter)
                 status = bx_filter(&input, &predicate, missing, stdout);
-            else
+            else if (sort) {
+                cli_sort_defaults(sorting);
+                bx_sort_options limits = {.memory = sorting->memory, .missing_token = missing,
+                                          .temp_dir = sorting->temp_dir};
+                status = bx_sort(&input, sorting->keys, sorting->count, &limits, stdout);
+            } else
                 status = bx_schema_read(&input, missing, &schema);
             int read_errno = errno;
             info.line = input.line;
@@ -332,10 +382,10 @@ int main(int argc, char **argv)
     }
     if (input_status == BX_TRUNCATED || input_status == BX_CORRUPT)
         return gzip_error(input_status, source, json);
-    /* Before the row diagnostics: filter reports any BX_INVALID as a bad number. */
+    /* Before the row diagnostics: filter and sort report any BX_INVALID as a bad number. */
     if (gzip && input_status == BX_INVALID)
         return fail(1, "zlib does not match the version bx was built with", json);
-    if (filter && (status == BX_INVALID || status == BX_OVERFLOW || status == BX_RANGE)) {
+    if ((filter || sort) && (status == BX_INVALID || status == BX_OVERFLOW || status == BX_RANGE)) {
         const char *reason = status == BX_INVALID ?
             (predicate.rhs.type == BX_TYPE_BOOL ? "expected true or false" : "invalid number") :
             bx_status_string(status);
@@ -372,6 +422,10 @@ int main(int argc, char **argv)
                     source, error_line, column);
         return 3;
     }
+    if (status == BX_LIMIT && sort)
+        return cli_sort_limit_error(source, info.line, input_status == BX_LIMIT);
+    if (status == BX_TEMP)
+        return cli_sort_temp_error(sorting->temp_dir, saved);
     if (status == BX_IO) {
         if (ferror(stdout))
             return io_error("write stdout", "stdout", saved, json);
@@ -407,5 +461,16 @@ int main(int argc, char **argv)
         cli_freq_report(&counts, json);
         bx_freq_free(&counts);
     }
-    return finish(json);
+    int code = finish(json);
+    if (!code && sort && cli_sort_check_close(stdout))
+        return io_error("write stdout", "stdout", errno, 0);
+    return code;
+}
+
+int main(int argc, char **argv)
+{
+    cli_sort sorting = {0};
+    int code = run(argc, argv, &sorting);
+    cli_sort_free(&sorting);
+    return code;
 }

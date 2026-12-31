@@ -27,6 +27,8 @@ COMMANDS = {  # name: (options with their aliases, output formats)
     "stats": ("-c --column -d --delimiter --header --group-by --missing --sample --json --gzip", TEXT),
     "filter": ("--where -d --delimiter --header --missing --gzip", BYTES),
     "select": ("-c --columns -d --delimiter --header --gzip", BYTES),
+    "sort": ("--text --number --text-desc --number-desc --memory --temp-dir "
+             "-d --delimiter --header --missing --gzip", BYTES),
     "schema": ("-d --delimiter --header --missing --json --gzip", TEXT),
     "validate": ("-d --delimiter --header --json --gzip", TEXT),
     "head": ("-n --gzip", BYTES),
@@ -49,6 +51,14 @@ bx filter [OPTIONS] [--] [FILE]
 Operators: == != < <= > >=
 bx select [OPTIONS] [--] [FILE]
 -c, --columns LIST
+bx sort [OPTIONS] [--] [FILE]
+--text N|NAME
+--number N|NAME
+--text-desc N|NAME
+--number-desc N|NAME
+At least one key is required.
+--memory SIZE
+--temp-dir DIR
 bx schema [OPTIONS] [--] [FILE]
 bx validate [OPTIONS] [--] [FILE]
 Table options:
@@ -60,9 +70,10 @@ Any command above:
 bx commands --json
 bx --version
 """.splitlines()
-NOTES = {"--sample": "stats only", "--missing TOKEN": "Stats/schema/filter",
-         "--json": "not select/filter", "--where EXPR": "Required",
-         "-c, --columns LIST": "Required"}
+NOTES = {"--sample": "stats only", "--missing TOKEN": "Stats/schema/filter/sort",
+         "--json": "not select/filter/sort", "--where EXPR": "Required",
+         "-c, --columns LIST": "Required", "--memory SIZE": "Default 256M, at least 1M",
+         "--temp-dir DIR": "default $TMPDIR or /tmp"}
 
 # Between them, a command's rows use every spelling. Each option affects the
 # output, except that select --header needs the empty input further down.
@@ -90,6 +101,11 @@ WORKING = {
     "select": [
         (["-c", "v,1", "-d", "|", "--header"], b"v|k\n1|a\n3|a\n.|b\n"),
         (["--columns", "2", "--delimiter", "|", "--gzip"], b"v\n1\n3\n.\n")],
+    "sort": [
+        (["--text-desc", "k", "--number", "v", "-d", "|", "--header", "--missing", ".", "--gzip"],
+         b"k|v\nb|.\na|1\na|3\n"),
+        (["--number-desc", "2", "--delimiter", "|", "--header", "--missing", ".", "--text", "k",
+          "--memory", "1M", "--temp-dir", "missing"], b"k|v\na|3\na|1\nb|.\n")],
     "schema": [
         (["-d", "|", "--gzip", "--header", "--missing", "."],
          b"column\ttype\tmissing\nk\ttext\t0\nv\ti64\t1\n"),
@@ -114,6 +130,7 @@ NAMED = {
               b"7\t2\t0\t7\t7\t14\t7\t0\t0\n9\t1\t0\t9\t9\t9\t9\t0\t0\n"),
     "filter": (["--where", "1 > 7"], b"9\n"),
     "select": (["-c", "1"], COLUMN),
+    "sort": (["--number", "1"], b"7\n7\n9\n"),
     "schema": ([], b"column\ttype\tmissing\n1\ti64\t0\n"),
     "validate": ([], b"Valid table: 3 rows, 1 columns\n"),
 }
@@ -129,6 +146,45 @@ def text(message):
 
 def usage_json(message):
     return b'{"schema_version":1,"error":{"code":2,"message":"%s"}}\n' % message.encode()
+
+
+def sort_cases():
+    """Every usage error of sort comes before opening the file."""
+    def bad(*args, message):
+        return ["sort", "missing", *args], b"", 2, text(message)
+
+    yield bad(message="sort requires a key, such as --text COLUMN or --number COLUMN")
+    for key in ["--text", "--number", "--text-desc", "--number-desc"]:
+        yield bad(key, message="expected a column number or name")
+        yield bad(key, "name", message="named columns require --header")
+        for column in ["", "-1", "--header"]:
+            yield bad(key, column, message="expected a column number or name")
+        for column in ["0", "00", str(2**64)]:
+            yield bad(key, column, message="column must be a positive integer in range")
+    # A later key can be the one at fault, and only digits make a position.
+    yield bad("--text", "1", "--number", "0", message="column must be a positive integer in range")
+    yield bad("--text", "1", "--number", "1x", message="named columns require --header")
+
+    size = "expected digits and an optional K, M or G after --memory, such as 64M"
+    yield bad("--text", "1", "--memory", message=size)
+    for memory in ["", "M", "-1M", "+1M", " 1M", "1M ", "1.5M", "0x100000", "1MM", "1MB", "1MiB", "64m",
+                   "1T", "1e9", "99999999999999999999x", "--header"]:
+        yield bad("--text", "1", "--memory", memory, message=size)
+    for memory in [str(2**64), f"{2**54}K", f"{2**44}M", f"{2**34}G", "9" * 40 + "G"]:
+        yield bad("--text", "1", "--memory", memory, message="--memory exceeds the supported range")
+    for memory in ["0", "0G", "1", "1023K", str(2**20 - 1)]:
+        yield bad("--text", "1", "--memory", memory, message="--memory must be at least 1M")
+    for memory in [str(2**20), "1024K", "1M", "01M"]:
+        yield ["sort", "--text", "1", "--memory", memory], b"b\na", 0, b"a\nb\n"
+    # The last of several is used, but all are checked.
+    yield ["sort", "--text", "1", "--memory", "8M", "--memory", "1M"], b"b\na", 0, b"a\nb\n"
+    yield bad("--text", "1", "--memory", "1", "--memory", "1M", message="--memory must be at least 1M")
+    yield bad("--text", "1", "--temp-dir", message="expected a directory after --temp-dir")
+    for folder in ["", "--header"]:
+        yield bad("--text", "1", "--temp-dir", folder, message="expected a directory after --temp-dir")
+    yield bad("--text", "1", "--missing", message="expected a missing-value marker after --missing")
+    yield bad("--text", "1", "extra", message="expected at most one file")
+    yield ["sort", "--text", "1", "missing"], b"", 4, text(NO_FILE)
 
 
 def cases():
@@ -147,6 +203,7 @@ def cases():
     # Required options are checked before opening the file, too.
     yield ["filter", "missing"], b"", 2, text("filter requires --where EXPR")
     yield ["select", "missing"], b"", 2, text("select requires --columns LIST")
+    yield from sort_cases()
 
     # --json applies to earlier usage errors too, but not from after --.
     for name in REPORTS:

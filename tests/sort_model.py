@@ -230,4 +230,5 @@ def main():
     print("sort model and failure tests passed")
 
 
-main()
+if __name__ == "__main__":
+    main()

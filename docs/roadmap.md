@@ -3,9 +3,9 @@
 ## Foundation checkpoint
 
 The static library and CLI currently cover byte streams, delimited tables,
-typed comparisons, schema inference and single-pass aggregations. The
-eight commands are `inspect`, `head`, `validate`, `select`, `schema`,
-`filter`, `freq` and `stats` (including grouped summaries). See the
+typed comparisons, sorting, schema inference and single-pass aggregations. The
+nine commands are `inspect`, `head`, `validate`, `select`, `schema`, `filter`,
+`sort`, `freq` and `stats` (including grouped summaries). See the
 [README](../README.md) for actual semantics and limitations. This is an
 experimental foundation, not a stable ABI or a release assessment.
 
@@ -31,7 +31,8 @@ calibrate after the audit, not pre-existing release thresholds.
 
 [Sorting with a memory limit](milestones/003-sorting.md) follows
 [ADR 015](decisions/015-external-sort.md), based on this
-[study](research/004-sorting.md). The library has `bx_sort`; `bx sort` comes next.
+[study](research/004-sorting.md). The library has `bx_sort` and
+`bx` has `bx sort`; the S5 checkpoint comes next.
 
 ## Closed milestones
 

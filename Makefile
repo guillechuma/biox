@@ -16,7 +16,7 @@ ZLIB = -lz
 SRC = src/base.c src/groups.c src/value.c src/filter.c src/table.c src/schema.c src/numeric.c src/moments.c src/freq.c src/map.c src/slice.c src/io.c src/lines.c src/text.c src/sort.c src/sort_order.c src/sort_rows.c src/sort_runs.c src/sort_temp.c src/gzip.c src/gzip_source.c
 OBJ = $(SRC:src/%.c=build/%.o)
 # Objects whose allocations tests/alloc.c can fail: the library and the CLI.
-ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli.o build/alloc-cli_table.o build/alloc-cli_report.o
+ALLOC_OBJ = $(SRC:src/%.c=build/alloc-%.o) build/alloc-cli.o build/alloc-cli_table.o build/alloc-cli_report.o build/alloc-cli_sort.o
 # Fortified headers would define read as an inline function. zlib's inflateInit2
 # is a macro that calls inflateInit2_ with the version of zlib.h.
 RENAME = -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale read inflateInit2_,-D$(f)=test_$(f))
@@ -43,11 +43,12 @@ build/freq.o build/numeric.o build/lines.o: src/selection.h
 build/moments.o build/groups.o build/numeric.o build/schema.o build/filter.o: src/decimal.h
 build/sort.o build/sort_order.o build/sort_rows.o build/sort_runs.o build/sort_temp.o: src/sort.h src/decimal.h
 
-build/cli.o build/cli_table.o build/filter.o: src/selector.h
+build/cli.o build/cli_table.o build/cli_sort.o build/filter.o: src/selector.h
 build/cli.o build/cli_report.o: src/cli_report.h
 build/cli.o build/cli_table.o: src/cli_table.h
+build/cli.o build/cli_sort.o: src/cli_sort.h
 
-bx: build/cli.o build/cli_table.o build/cli_report.o $(LIB)
+bx: build/cli.o build/cli_table.o build/cli_report.o build/cli_sort.o $(LIB)
 	$(CC) $(CFLAGS) $(FPFLAGS) $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/unit: tests/unit.c $(LIB)
@@ -63,6 +64,7 @@ build/alloc-san-%.o: src/%.c include/biox.h $(wildcard src/*.h) | build
 	$(COMPILE) $(SAN) $(RENAME) -c $< -o $@
 
 build/alloc-cli.o build/alloc-san-cli.o: RENAME += -Dmain=bx_cli_main
+build/alloc-cli_sort.o build/alloc-san-cli_sort.o: RENAME += -Dclose=test_close
 
 build/alloc: tests/alloc.c $(ALLOC_OBJ)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
@@ -97,7 +99,7 @@ build/gzip-consumer: tests/gzip_consumer.c $(LIB)
 build/accuracy: tests/accuracy.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o $(LIB)
+build/cli-fenv: tests/cli_fenv.c src/cli.c build/cli_table.o build/cli_report.o build/cli_sort.o $(LIB)
 	$(COMPILE) -Dmain=bx_cli_main $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/consumer build/gzip build/gzip-consumer build/sort build/sort-small
@@ -111,6 +113,7 @@ test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/c
 	python3 tests/cli.py ./bx ./build/cli-fenv ./build/consumer
 	python3 tests/cli_usage.py ./bx
 	python3 tests/cli_gzip.py ./bx
+	python3 tests/cli_sort.py ./bx ./build/cli-fenv
 
 sanitize: build/alloc-san build/sort-small-san | build
 	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
@@ -126,12 +129,13 @@ sanitize: build/alloc-san build/sort-small-san | build
 	./build/fenv-san
 	$(COMPILE) $(SAN) -UNDEBUG tests/accuracy.c $(SRC) $(LDLIBS) $(ZLIB) -o build/accuracy-san
 	python3 tests/accuracy.py ./build/accuracy-san
-	$(COMPILE) $(SAN) src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) $(ZLIB) -o build/bx-san
-	$(COMPILE) $(SAN) -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c $(SRC) $(LDLIBS) $(ZLIB) -o build/cli-fenv-san
+	$(COMPILE) $(SAN) src/cli.c src/cli_report.c src/cli_table.c src/cli_sort.c $(SRC) $(LDLIBS) $(ZLIB) -o build/bx-san
+	$(COMPILE) $(SAN) -Dmain=bx_cli_main tests/cli_fenv.c src/cli.c src/cli_report.c src/cli_table.c src/cli_sort.c $(SRC) $(LDLIBS) $(ZLIB) -o build/cli-fenv-san
 	$(COMPILE) $(SAN) tests/consumer.c $(SRC) $(LDLIBS) $(ZLIB) -o build/consumer-san
 	python3 tests/cli.py ./build/bx-san ./build/cli-fenv-san ./build/consumer-san
 	python3 tests/cli_usage.py ./build/bx-san
 	python3 tests/cli_gzip.py ./build/bx-san
+	python3 tests/cli_sort.py ./build/bx-san ./build/cli-fenv-san
 
 build/lines-bench: bench/lines.c $(LIB)
 	$(COMPILE) $(LDFLAGS) $^ $(LDLIBS) -o $@
