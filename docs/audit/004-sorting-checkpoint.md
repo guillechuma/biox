@@ -1,0 +1,325 @@
+# Sorting checkpoint
+
+**Revision:** `78f161bb94753c808ed71c485d661a23f0efe3fe`. Where noted, compared
+with `629875e`, from before the milestone. Assessed 2026-12-31 for
+[S5](../milestones/003-sorting.md#s5--checkpoint).
+
+**Recommendation: close the milestone.** The acceptance checks for S3 and S4
+hold where they were measured, and no product defect was found. At equal memory
+limits and with identical output, `bx sort` used 0.29–0.55× the CPU of Apple
+sort and 0.45–0.66× that of GNU sort with one thread. The maintainer decides.
+
+**Platform coverage is thinner than at the last checkpoint.** Installing
+compilers in containers was not authorized when this was written. Clang on Linux
+ARM64 and GCC on x86-64 have therefore never run this code, and x86-64 has no
+sanitizer or fuzzing run at all.
+
+| When | Condition |
+| --- | --- |
+| Before a release, better now | Run the unmeasured Linux cells below in containers. |
+| Before a release | Run `make test`, `make sanitize` and `make fuzz` on a physical x86-64 host, as the [last checkpoint](003-compressed-input-checkpoint.md) already requires. |
+
+This is one run per cell by the session that wrote this report, not a release
+certification.
+
+## Platforms
+
+Every target of every cell used a fresh `git archive` export and default flags.
+No build printed a warning. `test` is plain `make test`. For `sanitize` and
+`fuzz`, a script ran the commands that `make` prints for the target, up to four
+at a time. Fuzzing is 10,000 runs of each of three targets with random seeds.
+Containers ran unprivileged and without network, from local images only.
+
+| Target | Compiler | libc / SDK | Make | zlib | test | sanitize | fuzz | Leak control |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| macOS 27.0.1 ARM64 | Apple Clang 21.0.0 | SDK 27.0 | 3.81 | 1.2.12 | pass | pass | unmeasured | not reported |
+| same, not Tier 1 | Homebrew Clang 22.1.8 | SDK 27.0 | 3.81 | 1.2.12 | not run | pass | pass | reported |
+| Linux ARM64 | GCC 14.2.0 | glibc 2.41 | 4.4.1 | 1.3.1 (a) | pass | pass | n/a | reported |
+| Linux ARM64 | Clang | – | – | – | unmeasured | unmeasured | unmeasured | – |
+| Linux ARM64, older glibc | GCC | – | – | – | unmeasured | unmeasured | n/a | – |
+| x86-64, emulated | Clang 22.1.8 | glibc 2.44 | 4.4.1 | 1.3.2 (b) | **fail** (c) | unmeasured | unmeasured | cannot link |
+| x86-64, emulated | GCC | – | – | – | unmeasured | unmeasured | n/a | – |
+| x86-64, physical | GCC and Clang | – | – | – | unmeasured | unmeasured | unmeasured | – |
+
+The leak control is a program that loses 100 blocks on purpose. Apple Clang does
+not report it, so that `sanitize` does not cover leaks. Homebrew Clang needs
+`detect_leaks=1` on macOS; `sanitize` ran with it and `fuzz` without.
+
+**(a)** The image has no `zlib.h`. The unmodified 1.3.1 header came from
+Homebrew, and a one-line linker script pointed `-lz` to the image's own library.
+
+**(b)** Assembled from four local images: Clang and libc from one; Make, Python
+3.9 and an unmodified zlib 1.3.2 header from the others, mounted read-only. It has
+no sanitizer or fuzzer runtime, so only `make test` could run. A second build in
+a proper image is worth more than this one.
+
+**(c) Caused by emulation, not biox.** Rosetta gives a process whose stdin is
+closed its own program file as descriptor 0. This was shown again: a C program
+without biox code found descriptor 0 open on itself, `wc -c <&-` printed a size,
+and `bx inspect <&-` counted the bytes of `bx`. Two checks expect a read error
+there, in `tests/cli_gzip.py` and now also in `tests/cli_sort.py`. `make test` stops at
+the first; everything before it passed. Scratch copies of both suites without
+that one check passed. That is extra evidence, not a pass. Emulated runs are
+evidence of correctness only, never of speed.
+
+<details><summary>Images</summary>
+
+- ARM64: `biox-checkpoint-bench`, a local Debian 13 image without a digest, so
+  this cell cannot be reproduced exactly.
+- x86-64: a local Ubuntu image with Clang 22, also without a digest; Make from
+  `quay.io/biocontainers/picard:3.5.0--hdfd78af_1`, Python from
+  `quay.io/biocontainers/python:3.9--1`, header from the lxml package in a third
+  local image.
+
+</details>
+
+## Comparison with `sort`
+
+Fixtures, commands, rounds and the rule were fixed before timing. Synthetic
+tab-separated rows, seed 7, 48 MiB per file: chromosome, position, position +
+100, 48-bit hex, a decimal and a strand.
+
+| Case | Key | Rows | Limit |
+| --- | --- | --- | --- |
+| text | column 4, all distinct | 1,033,643 short (49 bytes), random | 12M |
+| integer | column 2 | same | 12M |
+| two keys | text column 1, then integer column 2 | same | 12M |
+| sorted, reversed | two keys | same rows in final or opposite order | 12M |
+| wide | two keys | 252,045 rows of 200 bytes, random | 12M |
+| fits | two keys | as "two keys" | 256M |
+| several passes | two keys | as "two keys" | 1M |
+
+```sh
+bx sort --text 1 --number 2 --memory 12M --temp-dir T FILE
+LC_ALL=C sort -s -t "$TAB" -k1,1 -k2,2n -S 12M -T T FILE   # GNU: --parallel=1
+```
+
+SHA-256 of the output matched for all variants in every case before timing.
+**Excluded**, because `sort` treats them differently: missing values, headers,
+decimal keys, integers beyond 64 bits, bad numbers and last rows without LF.
+Ties were kept, as both sorts are stable.
+
+- **macOS:** Apple M1, 16 GB, Apple sort 2.3 (199). Load 2.3–5.9, on battery
+  power, with 14 of 15 GB of swap in use by other programs.
+- **Linux ARM64:** Docker VM on the same Mac, 8 CPUs, GNU sort 9.7. Load in the
+  VM 0.4–1.7.
+
+One warm-up and seven measured rounds, order rotating. Files were warm, output
+went to `/dev/null`, startup is included. Two unrelated containers restarted
+about once a minute. A check of mine overlapped the start of the first Linux
+series, so I repeated its first three cases alone and report the repeats; the
+ratios were 0.69, 0.53 and 0.47 before and 0.66, 0.52 and 0.48 after.
+
+**`bx sort` divided by `sort`**, median of the per-round ratios, wall time /
+total CPU time. Below 1 favors `bx`.
+
+| Case | Apple sort | GNU sort, one thread | GNU sort, default threads |
+| --- | --- | --- | --- |
+| text | 0.46 / 0.45 | 0.66 / 0.66 | 0.66 / 0.66 |
+| integer | 0.39 / 0.38 | 0.52 / 0.52 | 0.51 / 0.51 |
+| two keys | 0.45 / 0.43 | 0.48 / 0.48 | 0.48 / 0.48 |
+| sorted | 0.44 / 0.44 | 0.45 / 0.45 | 0.46 / 0.46 |
+| reversed | 0.55 / 0.55 | 0.60 / 0.60 | 0.60 / 0.60 |
+| wide | 0.45 / 0.44 | 0.56 / 0.56 | 0.54 / 0.54 |
+| fits | 0.29 / 0.29 | 0.45 / 0.45 | **1.36** / 0.30 |
+| several passes | 0.46 / 0.44 | 0.53 / 0.53 | 0.50 / 0.50 |
+
+Every median lies outside the noise band of a repeated `sort`, whose median
+ratios were 0.96–1.03.
+
+**Where `sort` is better:**
+
+- **With threads and enough memory, GNU sort finishes first:** 0.29 against
+  0.40 s when all rows fit, for about 3.5× the CPU. `bx` won two of the seven rounds.
+  In the cases that spilled, its threads did not help.
+- **With several merge passes, `bx` needs about twice the disk:** 2.04× the
+  input against 1.09× (Apple) and 1.17× (GNU). This is the documented cost of
+  alternating between two files.
+- **When all rows fit, GNU sort with one thread uses less memory:** 99 against
+  120 MiB. Apple sort used 237, GNU sort with threads 178.
+
+| Peak memory, MiB | `bx`, macOS | Apple sort | `bx`, Linux | GNU sort, one thread |
+| --- | ---: | ---: | ---: | ---: |
+| Limit 12M, highest case | 13.7 | 20.2 | 13.5 | 13.5 |
+| Limit 256M, fits | 118.5 | 236.7 | 119.8 | 99.4 |
+| Limit 1M, several passes | 2.7 | 3.2 | 2.4 | 5.5 |
+
+| Peak temporary space / input | `bx` | Apple sort | GNU sort, 1 / default threads |
+| --- | ---: | ---: | ---: |
+| 12M, short rows | 1.02 | 1.00 | 1.00 / 1.00 |
+| 12M, wide rows | 1.01 | 1.00 | 1.00 / 1.00 |
+| 256M | 0 | 0 | 0 / 0 |
+| 1M | 2.04 | 1.09 | 1.17 / 1.10 |
+
+Space was sampled every millisecond in separate runs, including files without a
+name. An instrumented copy counted 10 runs at 12M, and 123 runs at 1M, which
+need one merge pass before the final one.
+
+<details><summary>Median [range] in seconds</summary>
+
+```text
+macOS ARM64           wall                    CPU
+text      bx          0.341 [0.338, 0.443]    0.332 [0.329, 0.395]
+          sort        0.783 [0.736, 0.818]    0.759 [0.726, 0.798]
+integer   bx          0.345 [0.340, 0.396]    0.337 [0.333, 0.356]
+          sort        0.909 [0.878, 1.028]    0.896 [0.873, 0.984]
+two keys  bx          0.496 [0.469, 0.568]    0.471 [0.462, 0.491]
+          sort        1.182 [1.040, 1.838]    1.124 [1.035, 1.186]
+sorted    bx          0.264 [0.262, 0.293]    0.257 [0.255, 0.262]
+          sort        0.595 [0.587, 0.766]    0.592 [0.584, 0.618]
+reversed  bx          0.341 [0.328, 0.369]    0.327 [0.322, 0.330]
+          sort        0.600 [0.594, 0.765]    0.594 [0.591, 0.618]
+wide      bx          0.150 [0.147, 0.189]    0.141 [0.140, 0.149]
+          sort        0.338 [0.328, 0.381]    0.322 [0.320, 0.324]
+fits      bx          0.406 [0.402, 0.460]    0.403 [0.400, 0.458]
+          sort        1.403 [1.385, 1.522]    1.396 [1.383, 1.506]
+passes    bx          0.596 [0.586, 0.642]    0.571 [0.563, 0.579]
+          sort        1.302 [1.289, 1.340]    1.286 [1.284, 1.299]
+
+Linux ARM64           wall                    CPU
+text      bx          0.284 [0.280, 0.291]    0.284 [0.280, 0.291]
+          one thread  0.426 [0.421, 0.438]    0.426 [0.421, 0.438]
+          default     0.426 [0.421, 0.446]    0.426 [0.421, 0.446]
+integer   bx          0.301 [0.297, 0.320]    0.301 [0.297, 0.320]
+          one thread  0.582 [0.573, 0.590]    0.582 [0.573, 0.590]
+          default     0.585 [0.582, 0.594]    0.585 [0.582, 0.594]
+two keys  bx          0.475 [0.464, 0.547]    0.474 [0.464, 0.547]
+          one thread  0.983 [0.974, 1.003]    0.983 [0.974, 1.003]
+          default     0.997 [0.991, 1.017]    0.997 [0.990, 1.017]
+sorted    bx          0.229 [0.222, 0.232]    0.229 [0.222, 0.232]
+          one thread  0.506 [0.496, 0.612]    0.506 [0.495, 0.600]
+          default     0.501 [0.484, 0.557]    0.501 [0.484, 0.557]
+reversed  bx          0.332 [0.328, 0.344]    0.332 [0.328, 0.343]
+          one thread  0.548 [0.544, 0.573]    0.548 [0.544, 0.573]
+          default     0.559 [0.550, 0.575]    0.559 [0.550, 0.575]
+wide      bx          0.152 [0.151, 0.160]    0.152 [0.151, 0.160]
+          one thread  0.281 [0.270, 0.285]    0.281 [0.270, 0.285]
+          default     0.277 [0.270, 0.294]    0.277 [0.270, 0.294]
+fits      bx          0.397 [0.386, 0.501]    0.397 [0.386, 0.500]
+          one thread  0.887 [0.858, 0.961]    0.886 [0.858, 0.961]
+          default     0.290 [0.282, 0.607]    1.376 [1.293, 3.095]
+passes    bx          0.603 [0.582, 0.613]    0.603 [0.582, 0.613]
+          one thread  1.140 [1.123, 1.166]    1.140 [1.123, 1.166]
+          default     1.179 [1.171, 1.304]    1.179 [1.171, 1.304]
+```
+
+</details>
+
+**Memory as input grows.** Peak RSS of `bx sort` with two keys, highest of three
+runs, in MiB:
+
+| `--memory` | Host | 2× input | 5× | 10× | 20× |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1M | macOS / Linux | 2.69 / 2.41 | 2.69 / 2.41 | 2.69 / 2.41 | 2.69 / 2.41 |
+| 4M | macOS / Linux | 5.70 / 5.44 | 5.70 / 5.43 | 5.70 / 5.45 | 5.70 / 5.42 |
+| 16M | macOS / Linux | 17.70 / 17.45 | 17.70 / 17.48 | 17.70 / 17.46 | 17.70 / 17.43 |
+
+It stays flat, at the limit plus at most 1.7 MiB.
+
+## Older commands against `629875e`
+
+Identical output in 13,295 random runs of the eight older commands on small
+inputs, including usage errors, with the same diagnostics and exit codes. Few of
+the random `filter` runs got past a usage error. The timed runs below also
+matched.
+
+Median ms; per-round wall ratios, 15 rounds on the 48 MiB file. "Copy" is a
+second build of the old revision, without its lowest and highest ratio.
+
+| Scan | macOS, old → new | New / old | Copy / old | Linux, old → new | New / old | Copy / old |
+| --- | --- | --- | --- | --- | --- | --- |
+| inspect | 14.5 → 14.8 | 1.015 | 0.951–1.020 | 19.0 → 18.9 | 0.997 | 0.987–1.010 |
+| stats | 67.2 → 67.4 | 1.004 | 0.965–1.059 | 98.3 → 97.2 | 0.990 | 0.992–1.018 |
+| filter | 123.0 → 123.0 | 1.001 | 0.979–1.006 | 97.9 → 97.8 | 0.999 | 0.981–1.029 |
+| head, all rows | 2,999.4 → 2,986.7 | 0.995 | 0.783–1.039 | 194.7 → 194.2 | 0.999 | 0.983–1.034 |
+
+No scan is slower beyond noise. **Startup on macOS is about 0.03–0.05 ms (1–2%)
+slower**; on Linux no difference was found. 300 rounds, median ratio with a
+bootstrap 95% interval:
+
+| Startup | New / old, wall | New / old, CPU | Copy / old, wall | Copy / old, CPU |
+| --- | --- | --- | --- | --- |
+| macOS, `--version` | 1.016 [1.012, 1.023] | 1.025 [1.021, 1.029] | 1.005 [1.000, 1.009] | 1.000 [0.995, 1.004] |
+| macOS, `head -n 10` | 1.011 [1.003, 1.018] | 1.018 [1.012, 1.024] | 1.002 [0.995, 1.010] | 1.001 [0.995, 1.009] |
+| Linux, `--version` | 1.003 [0.997, 1.011] | 1.008 [1.000, 1.016] | 1.002 [0.993, 1.010] | 1.004 [0.992, 1.012] |
+| Linux, `head -n 10` | 1.002 [0.994, 1.011] | 1.000 [0.992, 1.016] | 1.007 [1.000, 1.014] | 1.002 [0.992, 1.011] |
+
+By the rule, the slowdown is established for `--version` and for the CPU time of
+`head`, not for its wall time. The cause was not tested. It comes on top of the
+0.02 ms accepted at the last checkpoint.
+
+## Acceptance checks for S3 and S4
+
+"Suites" are `make test` on macOS and Linux ARM64 and `make sanitize` with both
+macOS compilers and with GCC on Linux ARM64. On emulated x86-64 the same tests
+passed without sanitizers, up to (c). "Reviews" are the separate S3 and S4
+reviews, which ran before this checkpoint and mostly on macOS.
+
+| Check | Verdict | Evidence and scope |
+| --- | --- | --- |
+| Content (G03) | holds | Suites: 1,203 sorts of 300 random tables against a Python model, and random tables through `bx`, with several keys, ties, missing values, headers, CRLF, NUL, empty input and no final LF, from files and pipes. The reviews used two further models. Large outputs equal those of both `sort` programs. |
+| Limits | holds | Suites: 246 sorts with several passes, 204 that merged before the end of input. The same 48 MiB file gives one checksum at 1M, 12M and 256M. |
+| Memory (G04) | holds | Flat from 2 to 20 times the limit, on both hosts, above. Rows near the longest length were checked for acceptance and refusal, not for RSS here. |
+| Failure coverage (G08) | holds, by injection | Suites: each allocation, create, unlink, write, read and close failed in turn, also through `bx` for allocations and the close of stdout. Real full disks were tried in S3 and S4 on Linux. No real I/O error or file system that fails on close was available. |
+| Cleanup | holds, with the stated gap | Suites: 28 kills at chosen calls. Reviews and S3: random kills. The only file ever left was one empty one, from a kill between create and unlink, as ADR 015 says. |
+| Memory safety | holds on ARM64 | Sanitizers above, leak detection on both systems, and the fuzz target that compares limits (Homebrew Clang on macOS only). Unmeasured on x86-64. |
+| Unchanged paths | holds | Identical results, above. The check asks for results only; startup on macOS costs about 0.03–0.05 ms more. |
+
+G07: macOS ARM64 passes. Linux ARM64 passes with GCC and is unmeasured with
+Clang. Linux x86-64 is unmeasured natively.
+
+## Does this change ADR 015?
+
+**No.** The rule fixed before timing would have contradicted the ADR's cost
+argument if `bx` had needed over 1.5× the CPU of one-thread `sort` in any case,
+or peaked more than 4 MiB above the limit. The worst were 0.66× and 1.7 MiB.
+Temporary space, the memory outside the limit and the kill gap are as documented.
+
+The ADR quotes ratios of the prototype. The product's ratios are similar, so
+nothing needs editing. GNU sort's lead with threads is a fact for a later
+decision on threads ([ADR 010](../decisions/010-explicit-parallelism.md)), not a
+reason to reopen this one: no real workload is known to be limited by sorting.
+
+## Open item outside this milestone
+
+**Only `bx sort` checks for a write error that appears when stdout is closed.**
+Some file systems report a lost write only then. The other commands flush, but do
+not check the close, so they could exit 0 there. This predates the milestone and
+was found by reading; no such file system was available to reproduce it.
+
+## Process record
+
+Minutes, from the coordinator's log. Waiting for the maintainer is not included.
+
+| Stage | Implementing or drafting | Reviewing or checking | Total | Planned approvals | Maintainer decisions | Corrections or unblocking |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| S0 | not logged | – | – | 1 | 0 | 0 |
+| S1 | 21 | 2 | 23 | 0 | 0 | 0 |
+| S2 | 12 | – | 12 | 2 | 7 | 0 |
+| S3 | 73 + 5 | 15 + 6 | 99 | 1 | 0 | 0 |
+| S4 | 16 + 4 | 10 + 3 | 33 | 1 | 0 | 0 |
+| **S0–S4** | **131** | **36** | **167** | **5** | **7** | **0** |
+| S5 | *coordinator to fill in* | | | | | |
+
+- S0 had no worker, and the coordinator's time was not logged separately. Its
+  approval covered S1.
+- S1's check found two gaps: line length and the list of runs were not limited.
+- S2 was drafted in under a minute; the rest was acceptance. Its approvals were for
+  the study and draft, and for the ADR and starting S3. The seven decisions came
+  in one answer.
+- S3's approval covered the fixes, the merge and starting S4. Six choices beyond
+  the ADR were accepted with it and are not counted as decisions. S4's approval
+  covered the fixes, the merge and starting S5.
+- The S3 review found one harmless contract mismatch and test gaps. The S4 review
+  found a check that had no effect on macOS, closing a duplicate of stdout, which
+  the coordinator had missed.
+
+## Unmeasured
+
+- Clang and older glibc on Linux ARM64; GCC, sanitizers and fuzzing on x86-64,
+  even emulated. Physical x86-64: every check, and all speed.
+- Apple Clang fuzzing and leak detection, Apple Clang 14, a macOS 12 runtime,
+  glibc 2.28, separate ARM64 Linux hardware.
+- Timing of other combinations of key, order, row length and limit; more than two
+  keys, long shared prefixes, decimal keys, files over 48 MiB, cold files, slow or
+  network disks, output to a disk, compressed input, real data.

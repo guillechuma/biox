@@ -32,7 +32,8 @@ calibrate after the audit, not pre-existing release thresholds.
 [Sorting with a memory limit](milestones/003-sorting.md) follows
 [ADR 015](decisions/015-external-sort.md), based on this
 [study](research/004-sorting.md). The library has `bx_sort` and
-`bx` has `bx sort`; the S5 checkpoint comes next.
+`bx` has `bx sort`. The [checkpoint](audit/004-sorting-checkpoint.md) recommends
+closing the milestone; the maintainer decides.
 
 ## Closed milestones
 
