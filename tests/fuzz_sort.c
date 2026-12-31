@@ -3,7 +3,7 @@
    order according to bx_compare. Built with the small constants of
    tests/sort_small.c, so that a few KiB of input need several merge passes. */
 #ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L /* fmemopen */
+#define _POSIX_C_SOURCE 200809L /* fmemopen, open_memstream */
 #endif
 #include "biox.h"
 #include <assert.h>

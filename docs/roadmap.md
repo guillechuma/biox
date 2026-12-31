@@ -27,15 +27,14 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
-## Current milestone
-
-[Sorting with a memory limit](milestones/003-sorting.md) follows
-[ADR 015](decisions/015-external-sort.md), based on this
-[study](research/004-sorting.md). The library has `bx_sort` and
-`bx` has `bx sort`. The [checkpoint](audit/004-sorting-checkpoint.md) recommends
-closing the milestone; the maintainer decides.
-
 ## Closed milestones
+
+No next milestone is chosen; plan it with the [development workflow](workflow.md).
+
+[Sorting with a memory limit](milestones/003-sorting.md) added `bx_sort` and
+`bx sort`, following [ADR 015](decisions/015-external-sort.md) and this
+[study](research/004-sorting.md). Its [checkpoint](audit/004-sorting-checkpoint.md)
+requires a run on a physical x86-64 host before a release.
 
 The [compressed input milestone](milestones/002-compressed-streams.md) added
 streaming gzip and BGZF, following [ADR 014](decisions/014-compressed-input.md). Its

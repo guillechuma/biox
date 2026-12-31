@@ -6,22 +6,23 @@ milestone. `61e6af63c17042d489deecbbd632619d4740b4b3` for `fuzz`: it only adds a
 feature macro to `tests/fuzz_sort.c`. Assessed 2026-12-31 for
 [S5](../milestones/003-sorting.md#s5--checkpoint).
 
-**Recommendation: close the milestone.** The acceptance checks for S3 and S4
+**Recommendation: close the milestone.** The maintainer approved closing it on
+2026-12-31, if the final review passed. It did. The acceptance checks for S3 and S4
 hold where they were measured, and no defect was found in sorting. Two
 [open items](#open-items-outside-this-milestone) concern other commands. At equal
 memory limits and with identical output, `bx sort` used 0.29–0.55× the CPU of
 Apple sort and 0.45–0.66× that of GNU sort with one thread. With long keys that
-share a prefix, it is only about as fast as GNU sort. The maintainer decides.
+share a prefix, it is only about as fast as GNU sort.
 
 **GCC and Clang have now both run this code on Linux ARM64 and on emulated
 x86-64.** The oldest glibc was 2.34 (2.28 is the target) and the oldest zlib
 1.2.11 (the minimum). On emulated x86-64, `test` and `sanitize` count as failed:
-Rosetta breaks one kind of check, (c), and everything else passes. A physical
-x86-64 host has never run this code.
+Rosetta breaks one kind of check, (c). Everything else passes, one fuzz run only
+with `symbolize=0` (d). A physical x86-64 host has never run this code.
 
 **One defect was found and fixed, in a test.** The sort fuzz target had never
 been built on Linux, and `make fuzz` failed there, because `tests/fuzz_sort.c`
-used `fmemopen` without asking glibc to declare it. The library and `bx` were
+used `fmemopen` and `open_memstream` without asking glibc to declare them. The library and `bx` were
 not affected.
 
 | When | Condition |
@@ -90,8 +91,8 @@ ended with a broken pipe. Both worked with `ASAN_OPTIONS=symbolize=0`, and
 **(e) Failed first runs, rerun alone from fresh exports.** With GCC 11 on ARM64,
 one `bx freq` call in `sanitize` exceeded its limit of 5 seconds while other
 jobs ran; the rerun passed. Load is probably the cause. With emulated Clang 18,
-`make test` hung in `tests/cli_usage.py` for over two hours: Python was stuck
-starting a child process, and no `bx` process existed. That suite then passed
+`make test` hung in `tests/cli_usage.py` for over two hours: Python was
+apparently stuck starting a child process, and no `bx` process existed. That suite then passed
 six times, and the rerun of `make test` got as far as (c). Python under Rosetta
 is probably the cause. Neither cause is proven.
 
@@ -376,8 +377,8 @@ except in S2.
 | S2 | 12 | – | 12 | 2 | 7 | 0 |
 | S3 | 73 + 5 | 15 + 6 | 99 | 1 | 0 | 0 |
 | S4 | 16 + 4 | 10 + 3 | 33 | 1 | 0 | 0 |
-| **S0–S4** | **131** | **36** | **167** | **5** | **7** | **0** |
-| S5 | *coordinator to fill in* | | | | | |
+| S5 | 26 + 12 + 186 + 20 | 25 + 4 + 5 | 278 | 1 | 1 | 1 |
+| **Total** | **375** | **70** | **445** | **6** | **8** | **1** |
 
 - S0 had no worker, and the coordinator's time was not logged separately. Its
   approval covered S1.
@@ -391,12 +392,17 @@ except in S2.
 - The S3 review found one harmless contract mismatch and test gaps. The S4 review
   found a check that had no effect on macOS, closing a duplicate of stdout, which
   the coordinator had missed.
+- About 140 of S5's 186 minutes were the hang in (e). The coordinator watched only
+  for the finished handoff and did not notice; the maintainer asked why it took so
+  long, which is counted as unblocking. Later runs had time limits and a stall
+  alert. The approval covered the installs, the merge and closing. The decision was
+  to fix the fuzz target within S5.
 
 ## Unmeasured
 
 - **Physical x86-64: every check, and all speed.** Required before a release.
-- Apple Clang fuzzing and leak detection, Apple Clang 14, a macOS 12 runtime,
-  glibc 2.28 to 2.33, separate ARM64 Linux hardware.
+- Apple Clang fuzzing and leak detection, Apple Clang 14, upstream Clang 14 to 17
+  on x86-64, a macOS 12 runtime, glibc 2.28 to 2.33, separate ARM64 Linux hardware.
 - Timing of other combinations of key, order, row length and limit; more than two
   keys, decimal keys, files over 48 MiB, cold files, slow or network disks, output
   to a disk, compressed input, real data.

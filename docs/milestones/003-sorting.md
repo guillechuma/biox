@@ -4,8 +4,9 @@ Sort tables larger than memory from the library and `bx`. This is the first
 class D operation of [ADR 009](../decisions/009-performance-priorities.md),
 which asks for memory and temporary storage budgets, spill behavior, failure
 handling and cleanup before implementation. Use the
-[workflow](../workflow.md) for individual assignments. **Status:** scope
-approved 2026-12-31. Each stage needs approval before the next one starts.
+[workflow](../workflow.md) for individual assignments. **Closed 2026-12-31:** the
+[checkpoint](../audit/004-sorting-checkpoint.md) has the results and what a
+release still needs.
 
 **Outcome.** A library operation and a `bx sort` command order the rows of a
 delimited table by one or more columns, within a stated memory limit, from a

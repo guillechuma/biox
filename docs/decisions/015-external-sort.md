@@ -105,7 +105,7 @@ Settled in S4:
   no output. A temporary file could otherwise take its descriptor.
 - **Closing stdout** is the last step on success, and a failure is exit 4. Some
   file systems report a failed write only then. If another process or stderr
-  (`2>&1`) still has the file open, `bx` cannot see such an error.
+  (`2>&1`) still has the file open, `bx` may not see such an error.
 
 ## Implementation
 

@@ -216,7 +216,7 @@ like the number, and then what rounding lost. This orders like `bx_compare`.
 - Its last step on success is to close stdout, because some file systems report a
   failed write only then. A duplicate would not do: macOS closes the file only
   with its last reference. For the same reason, if another process or stderr
-  (`2>&1`) still has the file open, `bx` cannot see such an error. Other commands
+  (`2>&1`) still has the file open, `bx` may not see such an error. Other commands
   only flush.
 
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
