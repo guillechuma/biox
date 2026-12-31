@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* flockfile, getc_unlocked, putc_unlocked */
+#endif
 #include "biox.h"
 
 bx_status bx_stats_update(bx_stats *stats, bx_slice bytes)
@@ -40,19 +43,29 @@ bx_status bx_inspect(bx_reader *reader, bx_stats *result)
 }
 
 /* fread can wait for a full block on a live pipe even after the requested
-   newline arrived. Use stdio's own buffering and stop exactly at the LF. */
+   newline arrived. Use stdio's own buffering and stop exactly at the LF.
+   getc and putc would lock the streams for every byte, which dominates the
+   run time on macOS. */
 bx_status bx_head(FILE *in, FILE *out, uint64_t lines)
 {
-    while (lines) {
-        int c = getc(in);
-        if (c == EOF)
-            return ferror(in) ? BX_IO : BX_OK;
-        if (putc(c, out) == EOF)
-            return BX_IO;
-        if (c == '\n')
-            --lines;
+    int c = 0, failed = 0;
+    flockfile(in);
+    while (lines && c != EOF && !failed) {
+        /* Can wait for the next line: let other threads use out meanwhile. */
+        c = getc_unlocked(in);
+        flockfile(out);
+        while (c != EOF) {
+            failed = putc_unlocked(c, out) == EOF;
+            if (failed || c == '\n')
+                break;
+            c = getc_unlocked(in);
+        }
+        funlockfile(out);
+        --lines;
     }
-    return BX_OK;
+    bx_status status = failed || (c == EOF && ferror(in)) ? BX_IO : BX_OK;
+    funlockfile(in);
+    return status;
 }
 
 bx_status bx_reader_head(bx_reader *reader, FILE *out, uint64_t lines)

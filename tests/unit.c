@@ -1,9 +1,18 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* threads, pipes and stream locks */
+#endif
 #include "biox.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <float.h>
 #include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 static void buffers(void)
 {
@@ -412,6 +421,128 @@ static void error_lines(void)
                 if (!selection.header || cases[i].line > 1 || cases[i].expected[0] == BX_LIMIT)
                     check_error_line(cases[i].text, strlen(cases[i].text), n, BX_EOF, selection,
                                      cases[i].limit, cases[i].expected, cases[i].line);
+}
+
+/* Another thread can take a stream's lock only if bx_head released it. */
+static void *try_locks(void *streams)
+{
+    FILE **s = streams;
+    for (int i = 0; i < 2; ++i) {
+        assert(!ftrylockfile(s[i]));
+        funlockfile(s[i]);
+    }
+    return NULL;
+}
+
+static bx_status head_checked(FILE *in, FILE *out, uint64_t lines)
+{
+    bx_status status = bx_head(in, out, lines);
+    int saved = errno;
+    FILE *streams[] = {in, out};
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, try_locks, streams) && !pthread_join(thread, NULL));
+    errno = saved;
+    return status;
+}
+
+static void check_bytes(FILE *f, const uint8_t *expected, size_t len)
+{
+    for (size_t i = 0; i < len; ++i)
+        assert(getc(f) == expected[i]);
+}
+
+/* Exactly the first lines are copied, and the caller reads on after them. */
+static void head_bytes(void)
+{
+    static uint8_t input[200000];
+    memset(input, 'x', sizeof input);
+    const uint8_t start[] = {'a', 0, '\r', '\n', '\n', 0xff, '\n'};
+    memcpy(input, start, sizeof start);
+    input[150000] = '\n';
+    const size_t ends[] = {0, 4, 5, 7, 150001, sizeof input, sizeof input};
+    for (size_t n = 0; n < sizeof ends / sizeof *ends; ++n) {
+        FILE *in = tmpfile(), *out = tmpfile();
+        assert(in && out && bx_write(in, (bx_slice){input, sizeof input}) == BX_OK);
+        rewind(in);
+        assert(head_checked(in, out, n) == BX_OK);
+        assert(ftell(in) == (long)ends[n] && ftell(out) == (long)ends[n]);
+        check_bytes(in, input + ends[n], sizeof input - ends[n]);
+        assert(getc(in) == EOF && !ferror(in));
+        rewind(out);
+        check_bytes(out, input, ends[n]);
+        assert(getc(out) == EOF && !fclose(in) && !fclose(out));
+    }
+}
+
+typedef struct {
+    FILE *in, *out;
+    uint64_t lines;
+} head_call;
+
+static void *head_thread(void *context)
+{
+    head_call *call = context;
+    assert(bx_head(call->in, call->out, call->lines) == BX_OK);
+    return NULL;
+}
+
+/* The pipe stays open throughout. SIGALRM ends the test if a call hangs. */
+static void head_live(void)
+{
+    int fd[2];
+    assert(!pipe(fd));
+    FILE *in = fdopen(fd[0], "rb"), *out = tmpfile();
+    assert(in && out);
+    alarm(60);
+    assert(head_checked(in, out, 0) == BX_OK && !ftell(out));
+    assert(write(fd[1], "one\ntwo\nth", 10) == 10);
+    assert(head_checked(in, out, 2) == BX_OK && ftell(out) == 8);
+    assert(write(fd[1], "ree\n", 4) == 4);
+    check_bytes(in, (const uint8_t *)"three\n", 6);
+
+    /* While it waits for the next line, other threads can write to out. */
+    head_call call = {in, out, 2};
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, head_thread, &call));
+    assert(write(fd[1], "four\n", 5) == 5);
+    struct pollfd unread = {.fd = fd[0], .events = POLLIN};
+    while (poll(&unread, 1, 0) > 0)
+        poll(NULL, 0, 1);
+    assert(putc('+', out) == '+');
+    assert(write(fd[1], "five\n", 5) == 5);
+    assert(!pthread_join(thread, NULL) && ftell(out) == 19);
+    alarm(0);
+    assert(!fclose(in) && !close(fd[1]) && !fclose(out));
+}
+
+static void head_errors(void)
+{
+    FILE *in = tmpfile(), *out = tmpfile();
+    assert(in && out && bx_write(in, literal("ab\ncdefg\nh\n")) == BX_OK);
+    rewind(in);
+    /* The output accepts five bytes, one at a time. */
+    struct rlimit old, limit;
+    assert(!setvbuf(out, NULL, _IONBF, 0) && !getrlimit(RLIMIT_FSIZE, &old));
+    void (*handler)(int) = signal(SIGXFSZ, SIG_IGN);
+    assert(handler != SIG_ERR);
+    limit = old;
+    limit.rlim_cur = 5;
+    assert(!setrlimit(RLIMIT_FSIZE, &limit));
+    errno = 0;
+    bx_status status = head_checked(in, out, 3);
+    int error = errno;
+    char written[8]; /* read without stdio, which could retry the failed byte */
+    assert(pread(fileno(out), written, sizeof written, 0) == 5 && !memcmp(written, "ab\ncd", 5));
+    assert(!setrlimit(RLIMIT_FSIZE, &old) && signal(SIGXFSZ, handler) != SIG_ERR);
+    assert(status == BX_IO && error == EFBIG && ferror(out) && !ferror(in));
+    /* The input was read up to the byte that failed. */
+    check_bytes(in, (const uint8_t *)"fg\nh\n", 5);
+    assert(!fclose(in));
+
+    in = fopen("/dev/null", "wb"); /* rejects every read */
+    clearerr(out);
+    assert(in && head_checked(in, out, 1) == BX_IO && ferror(in) && !ferror(out));
+    assert(!fclose(in) && !fclose(out));
 }
 
 /* The CLI's final flush check would hide library writes that ignore errors. */
@@ -906,6 +1037,9 @@ int main(void)
     arenas();
     streams();
     reader_sources();
+    head_bytes();
+    head_live();
+    head_errors();
     write_errors();
     puts("unit tests passed");
 }

@@ -52,7 +52,7 @@ bx: build/cli.o build/cli_table.o build/cli_report.o build/cli_sort.o $(LIB)
 	$(CC) $(CFLAGS) $(FPFLAGS) $(LDFLAGS) $^ $(LDLIBS) $(ZLIB) -o $@
 
 build/unit: tests/unit.c $(LIB)
-	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(COMPILE) -pthread -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 build/fenv: tests/fenv.c $(LIB)
 	$(COMPILE) -UNDEBUG $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -115,7 +115,7 @@ test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/c
 	python3 tests/cli_sort.py ./bx ./build/cli-fenv
 
 sanitize: build/alloc-san build/sort-small-san | build
-	$(COMPILE) $(SAN) -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
+	$(COMPILE) $(SAN) -pthread -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
 	./build/unit-san
 	./build/alloc-san
 	$(COMPILE) $(SAN) -UNDEBUG tests/sort.c $(SRC) $(LDLIBS) $(ZLIB) -o build/sort-san
