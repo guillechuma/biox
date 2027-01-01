@@ -610,7 +610,7 @@ def test_closed_stdout():
         table = Path(d, "table")
         for args, data in silent + failing:
             table.write_bytes(data)
-            # The file gets the lowest free descriptor, which is that of stdout.
+            # The file gets the descriptor of stdout until bx moves it.
             for file in [[], [str(table)]] if (args, data) in silent else [[]]:
                 p = subprocess.run(["/bin/sh", "-c", 'exec "$@" >&-', "sh", bx, *args, *file],
                                    input=data, capture_output=True, timeout=TIMEOUT)

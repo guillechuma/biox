@@ -136,8 +136,8 @@ static int finish(int json)
     return 0;
 }
 
-/* Open path, or use stdin if it is NULL or "-". Neither this file nor one opened
-   later keeps the place of a closed standard stream, where output or diagnostics
+/* Open path, or use stdin if it is NULL or "-". Neither this file nor a temporary
+   file keeps the place of a closed standard stream, where output or diagnostics
    would overwrite it. Placeholders come after the input: with one on a closed
    stdin, /dev/stdin would be an empty input on Linux instead of an error. */
 static FILE *open_input(const char *path)
@@ -160,15 +160,14 @@ static FILE *open_input(const char *path)
             return NULL;
         }
     }
-    /* stdio would take the size of its buffer from the placeholder: 64 KiB on
-       macOS. Keep that of a closed stdout, so that errors come as early. */
-    if (!stdout_is_open())
-        setvbuf(stdout, NULL, _IOFBF, BUFSIZ);
-    /* Using a placeholder fails with EBADF, as if still closed. open returns fd,
-       the lowest free descriptor. Without /dev/null the input is safe all the same. */
-    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd)
-        if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", fd ? O_RDONLY : O_WRONLY) < 0)
-            break;
+    /* Relies on this: only a sort opens files after the input, and it has checked
+       that stdout is open. Using a placeholder fails with EBADF, as if still closed.
+       open returns fd, the lowest free descriptor. Without /dev/null the input is
+       safe all the same. */
+    if (stdout_is_open())
+        for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd)
+            if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", fd ? O_RDONLY : O_WRONLY) < 0)
+                break;
     return in;
 }
 
@@ -350,7 +349,8 @@ static int run(int argc, char **argv, cli_sort *sorting)
     if (numeric && !grouped && name && fegetround() != FE_TONEAREST)
         return fail(1, bx_status_string(BX_FENV), json);
 
-    /* If stdout is closed, a sort cannot succeed. Say so before reading. */
+    /* If stdout is closed, a temporary file could take its descriptor and the
+       output would overwrite it. Such a sort cannot succeed anyway. */
     if (sort && !stdout_is_open())
         return io_error("write stdout", "stdout", errno, 0);
     FILE *in = open_input(path);
