@@ -3,7 +3,7 @@
 Read, check and summarize sequence files from the library and `bx`. This is the
 first biological format, so it also fixes how biox represents a sequence. Use the
 [workflow](../workflow.md) for individual assignments. **Plan approved
-2027-01-01; Q1 is next.** ADR 018 still needs its own approval.
+2027-01-01.** Q1 is done and ADR 018 is accepted. Q2 is next and needs its own brief.
 
 **Outcome.** A C program can iterate over FASTQ reads and FASTA sequences of any
 length, and trust that a damaged file is an error. `bx fastq stats` and
@@ -29,94 +29,13 @@ Small files tried on 2027-01-01 with SeqKit 2.4.0, seqtk 1.3 and samtools 1.25:
 codes can therefore miss lost reads, depending on the tool. These are single
 observations of installed versions, not a survey.
 
-## Proposed contract
+## Contract
 
-Q1 tests these proposals. ADR 018 then settles them.
+[ADR 018](../decisions/018-sequences.md), accepted 2027-01-01, settles the contract,
+library interface, statistics, commands and exit codes. It replaces the proposals that
+[Q1](../research/005-sequences.md) tested.
 
-### How a sequence is represented
-
-| Concept | Proposal |
-| --- | --- |
-| Record | `bx_seq`: name, description, sequence, quality, and whether quality is present. An empty quality differs from none. |
-| Name | Text after `@` or `>` up to the first space or tab. The rest is the description. Both are bytes. |
-| Sequence | The original bytes without line endings. Case, `N` and other ambiguity codes, gaps and `*` are kept. |
-| Alphabet | DNA, RNA or protein, chosen by the caller and never guessed. Without one, only the characters are checked. |
-| Quality | The original bytes, `!` to `~`, read as Phred+33. Conversion to a number is a separate call. |
-| Ownership | A record is borrowed until the next read. A record spans several lines, so its parts may be copied once into storage that is reused. |
-
-Phred+64, used by some Illumina files before 2011, looks like very high Phred+33 scores.
-biox does not guess: it reports the lowest and highest score, so that it can be seen.
-
-### What is accepted
-
-| Case | FASTQ | FASTA |
-| --- | --- | --- |
-| No final line ending, CRLF, a file with no records | accept | accept |
-| Empty sequence | accept: trimming tools write them | accept |
-| Sequence over several lines | error that names the cause | accept |
-| Blank line between or after records | error | accept |
-| Text before the first record, or an empty name | error | error |
-| Space or control byte in a sequence | error | error |
-| Sequence and quality lengths differ, or the file ends inside a record | error | does not apply |
-| Name after `+` differs from the name after `@` | error | does not apply |
-| Repeated names | not checked: that would need memory for every name | same |
-
-An error gives the record number, line number and reason. A FASTA file cut inside a
-sequence is still valid FASTA, so that cut cannot be detected; a cut gzip file can.
-
-### Library interface
-
-Names are provisional.
-
-```c
-/* FASTQ: one whole read at a time. */
-bx_fastq reads = bx_fastq_init(&lines);
-while ((status = bx_fastq_next(&reads)) == BX_OK)
-    use(reads.record.name, reads.record.sequence, reads.record.quality);
-bx_fastq_free(&reads);
-
-/* FASTA: a record may be a whole chromosome, so its sequence comes in pieces. */
-bx_fasta fasta = bx_fasta_init(&reader, max_name_bytes);
-while ((status = bx_fasta_next(&fasta)) == BX_OK)
-    while ((status = bx_fasta_piece(&fasta, &piece)) == BX_OK && piece.len)
-        use(fasta.name, piece);
-bx_fasta_free(&fasta);
-```
-
-- `bx_fasta_read` collects a whole sequence, up to a limit that the caller sets.
-- `bx_seq_write` writes a record as FASTQ or FASTA. Reading it back gives the same record.
-- `bx_reverse_complement` works on DNA or RNA in memory, keeps case and handles all
-  ambiguity codes. Reversing a read's quality is a separate, explicit step.
-- `bx_seq_stats` adds records or pieces and can be merged, like `bx_moments`.
-
-### Commands
-
-```sh
-bx fastq stats reads.fq.gz --gzip --json
-bx fasta stats genome.fa --alphabet dna
-```
-
-Both read and check everything before printing, so **exit 0 means that the whole file is
-valid**. Otherwise they print no report and exit 3. There is no separate check command.
-
-| Report | FASTQ | FASTA |
-| --- | --- | --- |
-| Records, letters, shortest, longest and mean length, N50 | yes | yes |
-| GC share of A, C, G, T and U, and the number of other letters | yes | with `--alphabet dna` or `rna` |
-| Lowest and highest score, share of bases at Q20 and Q30, mean error | yes | no |
-
-- FASTQ is DNA unless `--alphabet rna` is given.
-- **Mean quality comes from the mean error probability.** For 50 bases at Q2 and 50 at
-  Q40, averaging scores gives Q21. The mean error gives Q5, which is what the reads
-  are worth.
-- The command groups `fastq` and `fasta` leave room for later actions, such as
-  fetching a region. Reverse complement stays in the library until then.
-
-**Memory.** FASTQ: the longest read. FASTA `stats`: fixed, whatever the sequence length.
-Both add one entry per distinct length for N50. Letters and scores are counted in fixed
-tables of integers, so results do not depend on the order of the reads.
-
-## Q1 — Research and decision
+## Q1 — Research and decision (done)
 
 Follow the [research protocol](../research/README.md); report as
 `docs/research/005-sequences.md`, then draft ADR 018. Scratch prototypes only. Limit:

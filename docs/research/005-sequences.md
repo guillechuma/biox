@@ -6,8 +6,8 @@ with a cause, record and line in the iterator. The plan needs six corrections:
 a lone CR in a title must be an error, "exit 3 for every failure" conflicts with
 the other commands, the alphabet is missing from the interface, blank FASTA
 lines need one rule, letters outside the alphabet should be errors, and FASTA
-memory also includes the longest title. The maintainer decides in
-[ADR 018](../decisions/018-sequences.md).
+memory also includes the longest title. The maintainer accepted
+[ADR 018](../decisions/018-sequences.md) on 2027-01-01.
 
 - **Question:** the contract, interface and reports of
   [the milestone](../milestones/004-sequences.md). P01–P05, P07; G01, G03, G04, G09.
@@ -197,7 +197,11 @@ prints the mean error and its quality, as hexadecimal and as decimal text.
   (`-std=gnu17 -ffp-contract=fast`) changed the mean error** on both systems. The project's flags
   prevent it, and [ADR 012](../decisions/012-floating-point-environment.md)
   already forbids unsafe optimizations.
-- **x86-64 is pending.** The coordinator runs the same program on a physical machine.
+- **Physical x86-64 agrees.** The coordinator ran the same program on an Intel Core
+  i7-12700 with glibc 2.44, GCC 16.2.1 and Clang 23.1.5. All four builds with each
+  compiler, contraction included, gave the same mean error bits, and `log10` agreed
+  at two decimals for all tables. These builds did not target a CPU with fused
+  multiply-add, so contraction had nothing to change.
 - A difference at two decimals needs a value within about 1e-14 of a rounding
   boundary. That is a chance of about 1 in 10^12 per report, not a proof.
 - The plan's example holds. For 50 bases at Q2 and 50 at Q40, `seqkit fx2tab -q`
@@ -229,7 +233,7 @@ N50 of 4, 3, 1 is 4 in SeqKit, so reaching exactly half is enough. We adopt that
 
 ## Limits
 
-- **Unmeasured:** physical x86-64; real reads; how common `.` or wrapped FASTQ is;
+- **Unmeasured:** real reads; how common `.` or wrapped FASTQ is;
   gzip input; allocation failure; fuzzing; merging and N50 memory; cold files.
 - The gain of the scanner was measured on a busy laptop and in a virtual machine.
   The last macOS series (short, pipe, counting) overlapped with another of our
@@ -239,5 +243,5 @@ N50 of 4, 3, 1 is 4 in SeqKit, so reaching exactly half is enough. We adopt that
   supplementary test files were not fetched; Biopython's files were used.
 - Prototypes and raw samples are disposable and not committed.
 
-**Next:** the maintainer decides ADR 018. Q2 should turn the random model, the cut
+**Next:** Q2 should turn the random model, the cut
 test and the cause table into permanent tests.

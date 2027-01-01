@@ -30,7 +30,8 @@ calibrate after the audit, not pre-existing release thresholds.
 ## Current milestone
 
 [FASTQ and FASTA](milestones/004-sequences.md) adds the first biological formats.
-Its plan is approved. Research and a design decision (Q1) come before any code.
+[ADR 018](decisions/018-sequences.md) settles the contract, following this
+[study](research/005-sequences.md). FASTQ (Q2) is next.
 
 ## Closed milestones
 
@@ -89,7 +90,7 @@ support separate from general table and byte-stream semantics.
 - [015 — External sort](decisions/015-external-sort.md)
 - [016 — Same input and output file](decisions/016-same-input-output.md)
 - [017 — Installation and platforms for the first release](decisions/017-first-release.md)
-- [018 — FASTQ and FASTA (proposed)](decisions/018-sequences.md)
+- [018 — FASTQ and FASTA](decisions/018-sequences.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

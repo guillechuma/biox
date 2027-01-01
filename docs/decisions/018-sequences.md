@@ -1,7 +1,7 @@
 # ADR 018 — Read FASTQ and FASTA strictly
 
-**Status:** Proposed ([Q1](../milestones/004-sequences.md),
-[study](../research/005-sequences.md)). The maintainer decides before Q2 starts.
+**Status:** Accepted 2027-01-01 ([Q1](../milestones/004-sequences.md),
+[study](../research/005-sequences.md)).
 
 **Decision.** Read four-line FASTQ one whole read at a time, and FASTA in pieces
 of any size. Anything outside the contract below is an error with a record, a line
@@ -14,7 +14,9 @@ and a cause. biox repairs and guesses nothing.
   CR is an error anywhere in a title. Other control bytes are kept.
 - **Sequence:** the original letters without line endings, in their original case.
 - **Quality:** the original bytes, `!` to `~`. A score is the byte minus 33. An
-  empty quality differs from none, so a record has a flag.
+  empty quality differs from none, so a record has a flag. Phred+64, used by some
+  Illumina files before 2011, looks like very high scores. biox does not guess: the
+  report shows the lowest and highest score.
 - **`bx_seq`** serves both formats. A FASTA record read in pieces has no whole
   sequence, so its iterator exposes the name and description itself. No second
   record type is needed.
@@ -134,7 +136,9 @@ void bx_seq_stats_free(bx_seq_stats *stats);
   differ: an empty name, a space or tab in it, CR or LF in the title, a byte outside
   the "any" alphabet or quality range, or unequal lengths (`BX_INVALID`). It
   writes LF, a bare `+` and a space before the description.
-- **Reverse complement** returns `BX_INVALID` for a letter outside the alphabet.
+- **Reverse complement** keeps case and handles every ambiguity code. It returns
+  `BX_INVALID` for a letter outside the alphabet. Reversing a read's quality is a
+  separate, explicit step.
 
 ## Statistics
 
@@ -148,16 +152,16 @@ All counts are integers. Merging and order therefore cannot change a result.
 | Other letters | Accepted letters that are not A, C, G, T or U: the ambiguity codes. They are not errors. |
 | Q20, Q30 | Share of bases with a score of at least 20, or 30 |
 | Mean error | Sum of count × 10^(−score/10), divided by bases. 94 literal weights, added from the highest score to the lowest. |
-| Mean quality | −10 log10(mean error), over all bases, not the mean of read averages |
+| Mean quality | −10 log10(mean error), over all bases, not the mean of scores or read averages. 50 bases at Q2 and 50 at Q40 give Q5, not Q21. |
 
 A value with a zero denominator is undefined: `null` in JSON, `NA` in text. A count
 that does not fit 64 bits is `BX_OVERFLOW`.
 
 **Same bytes everywhere.** The mean error uses only basic operations and had the
-same bits on macOS and glibc on ARM64. `log10` did not. The library therefore
+same bits on macOS ARM64 and on glibc ARM64 and x86-64. `log10` did not. The library therefore
 returns the mean error, and `bx` prints quality **with two decimals only**, in text
 and JSON, folding −0 to 0. Other values follow the existing rule, 17 digits
-in JSON and 15 in text. x86-64 is pending.
+in JSON and 15 in text.
 
 ## Commands
 
@@ -195,7 +199,8 @@ supported, and a `U` in DNA names `--alphabet rna`. Damaged gzip has no record o
 - **FASTQ:** proportional to the longest record, about twice its bytes in the one
   case measured (68 MiB for 32 million bases, so 64 MiB of sequence and quality).
 - **FASTA:** the reader's buffer and the longest title, whatever the sequence
-  length. `bx` limits a title to 16 MiB (*judgment*).
+  length. `bx` limits a title to 16 MiB (*judgment*), so that a damaged file or a
+  small gzip file with one huge line cannot fill memory.
 - **Statistics:** fixed tables and one entry per distinct length. *k* lengths
   need at least k(k−1)/2 letters, so 10^12 letters give at most 1.4 million.
 
@@ -235,5 +240,5 @@ supported, and a `U` in DNA names `--alphabet rna`. Damaged gzip has no record o
 - New public code needs the tests listed in the milestone, one for each cause.
 
 **Revisit when** real files contain `.` or wrapped reads, a caller needs reading
-without counting to be faster, x86-64 prints a different mean error, or aligned
+without counting to be faster, a system prints a different mean error, or aligned
 FASTA becomes a use case.
