@@ -27,9 +27,12 @@ predictable memory and single-core performance before optional acceleration.
 See the [scorecard](goals.md#performance-scorecard) for measurements to
 calibrate after the audit, not pre-existing release thresholds.
 
-## Closed milestones
+## Current milestone
 
-No next milestone is chosen; plan it with the [development workflow](workflow.md).
+[FASTQ and FASTA](milestones/004-sequences.md) adds the first biological formats.
+Its plan is approved. Research and a design decision (Q1) come before any code.
+
+## Closed milestones
 
 The x86-64 run that the checkpoints below require before a release passed on
 2027-01-01 at `fdddd98`, on a physical Intel Core i7-12700 (glibc 2.44, zlib 1.4):

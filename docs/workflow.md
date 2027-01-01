@@ -17,7 +17,8 @@ a reference, not a second dispatcher.
    and recent `git log --oneline`. Identify the current HEAD, integrated
    work and any unfinished work. Don't assume another branch is merged or
    that a clean checkout means nobody is working.
-2. Read the requested milestone section ([S tasks](milestones/003-sorting.md),
+2. Read the requested milestone section ([Q tasks](milestones/004-sequences.md),
+   [S tasks](milestones/003-sorting.md),
    [C tasks](milestones/002-compressed-streams.md),
    [H tasks](milestones/001-foundation-hardening.md)), any linked audit finding
    and relevant current contracts. Use targeted excerpts,
