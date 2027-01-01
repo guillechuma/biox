@@ -786,3 +786,7 @@ make clean
 `make bench-freq` compares ordered key/count pairs, then times three warm runs per command (median, including startup and formatting). The pipelines sort to match bx ordering but do not print percentages. Peak RSS is measured for bx only, with macOS or GNU `/usr/bin/time`.
 
 Apple Clang may lack libFuzzer. With Homebrew LLVM 22 installed, use `make fuzz CC="$(brew --prefix llvm@22)/bin/clang"`.
+
+## License
+
+biox is released under the [MIT License](LICENSE).
