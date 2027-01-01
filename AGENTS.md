@@ -1,8 +1,8 @@
 # Working on biox
 
 biox is a C17 library for streaming data analysis, with bioinformatics as
-the long-term focus. The current implementation handles byte streams and
-plain delimited tables. The library is the product; `bx` is its first client.
+the long-term focus. The current implementation handles byte streams,
+plain delimited tables and FASTQ. The library is the product; `bx` is its first client.
 
 ## Start here
 

@@ -420,7 +420,7 @@ static bx_status count_sequences(FILE *in, bx_seq_summary *out)
     bx_reader reader = bx_reader_init(in, scratch, sizeof scratch);
     bx_lines lines = bx_lines_init(&reader, SIZE_MAX);
     bx_fastq fastq = bx_fastq_init(&lines, BX_ALPHABET_DNA);
-    bx_seq_stats scored = {0}, pieces = {0};
+    bx_seq_stats scored = {0}, pieces = {0}, total = {0};
     calls = 0;
     bx_status status;
     while ((status = bx_fastq_next(&fastq)) == BX_OK) {
@@ -440,17 +440,22 @@ static bx_status count_sequences(FILE *in, bx_seq_summary *out)
         assert(status == BX_EOF);
         status = BX_OK;
         count_step(MERGE, &scored, NULL, &pieces);
+        /* An empty total needs room for entries and for keys: two allocations. */
+        size_t before = calls;
+        count_step(MERGE, &total, NULL, &scored);
+        assert(fail_at || calls == before + 2);
         bx_seq_summary s = {.records = 42};
         size_t start = calls;
-        bx_status first = bx_seq_stats_summary(&scored, &s);
+        bx_status first = bx_seq_stats_summary(&total, &s);
         int failed = fail_at > start && fail_at <= calls;
         assert(first == (failed ? BX_NOMEM : BX_OK) && (s.records == 42) == failed);
         if (failed)
-            assert(bx_seq_stats_summary(&scored, &s) == BX_OK);
+            assert(bx_seq_stats_summary(&total, &s) == BX_OK);
         *out = s;
     }
     bx_seq_stats_free(&scored);
     bx_seq_stats_free(&pieces);
+    bx_seq_stats_free(&total);
     bx_fastq_free(&fastq);
     bx_lines_free(&lines);
     assert(!live);

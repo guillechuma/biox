@@ -12,7 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define S(s) ((bx_slice){(const uint8_t *)(s), sizeof(s) - 1})
+/* A plain initializer, because a compound literal is not a constant expression:
+   GCC reports one in a static table. */
+#define BYTES(s) {(const uint8_t *)(s), sizeof(s) - 1}
+#define S(s) ((bx_slice)BYTES(s))
 
 /* ---- Input from memory in pieces of an exact size */
 
@@ -101,76 +104,77 @@ typedef struct {
 
 static const contract rows[] = {
     /* Accepted: record is the number of reads and line the number of lines. */
-    {"no final line ending", S("@r\nAC\n+\nII"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"CRLF", S("@r d\r\nAC\r\n+\r\nII\r\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"LF and CRLF mixed", S("@r\nAC\r\n+\nII\r\n@s\r\nA\n+s\r\nI\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
-    {"empty file", S(""), DNA, BX_SEQ_NONE, 0, 0, 0},
-    {"empty sequence", S("@r\n\n+\n\n" OK_READ), DNA, BX_SEQ_NONE, 2, 8, 0},
-    {"empty sequence last", S(OK_READ "@r\n\n+\n\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
-    {"empty sequence, CRLF", S("@r\r\n\r\n+\r\n\r\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"repeated names", S(OK_READ OK_READ), DNA, BX_SEQ_NONE, 2, 8, 0},
-    {"bare +", S("@r d\nA\n+\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"+ with the same title", S("@r d\nA\n+r d\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"+ with another description", S("@r d\nA\n+r\te\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"control bytes in a title", S("@r\0\1\177 \2\0\nA\n+r\0\1\177\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"quality from ! to ~", S("@r\nAC\n+\n!~\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"quality starting with @ or +", S("@r\nAC\n+\n@+\n@s\nAC\n+\n+@\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
-    {"all of DNA", S("@r\nACGTRYSWKMBDHVNacgtryswkmbdhvn\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"),
+    {"no final line ending", BYTES("@r\nAC\n+\nII"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"CRLF", BYTES("@r d\r\nAC\r\n+\r\nII\r\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"LF and CRLF mixed", BYTES("@r\nAC\r\n+\nII\r\n@s\r\nA\n+s\r\nI\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
+    {"empty file", BYTES(""), DNA, BX_SEQ_NONE, 0, 0, 0},
+    {"empty sequence", BYTES("@r\n\n+\n\n" OK_READ), DNA, BX_SEQ_NONE, 2, 8, 0},
+    {"empty sequence last", BYTES(OK_READ "@r\n\n+\n\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
+    {"empty sequence, CRLF", BYTES("@r\r\n\r\n+\r\n\r\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"repeated names", BYTES(OK_READ OK_READ), DNA, BX_SEQ_NONE, 2, 8, 0},
+    {"bare +", BYTES("@r d\nA\n+\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"+ with the same title", BYTES("@r d\nA\n+r d\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"+ with another description", BYTES("@r d\nA\n+r\te\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"control bytes in a title", BYTES("@r\0\1\177 \2\0\nA\n+r\0\1\177\nI\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"quality from ! to ~", BYTES("@r\nAC\n+\n!~\n"), DNA, BX_SEQ_NONE, 1, 4, 0},
+    {"quality starting with @ or +", BYTES("@r\nAC\n+\n@+\n@s\nAC\n+\n+@\n"), DNA, BX_SEQ_NONE, 2, 8, 0},
+    {"all of DNA", BYTES("@r\nACGTRYSWKMBDHVNacgtryswkmbdhvn\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"),
      DNA, BX_SEQ_NONE, 1, 4, 0},
-    {"all of RNA", S("@r\nACGURYSWKMBDHVNacguryswkmbdhvn\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"),
+    {"all of RNA", BYTES("@r\nACGURYSWKMBDHVNacguryswkmbdhvn\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"),
      RNA, BX_SEQ_NONE, 1, 4, 0},
 
     /* Rejected. */
-    {"sequence over several lines", S(OK_READ "@r\nAC\nGT\n+\nIIII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
-    {"only the quality wrapped", S(OK_READ "@r\nACGT\n+\nII\nII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
-    {"blank line first", S("\n" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
-    {"blank line between", S(OK_READ "\n" OK_READ), DNA, BX_SEQ_START, 2, 5, 0},
-    {"blank line last", S(OK_READ "\n"), DNA, BX_SEQ_START, 2, 5, 0},
-    {"blank CRLF line last", S(OK_READ "\r\n"), DNA, BX_SEQ_START, 2, 5, 0},
-    {"blank line before the sequence", S(OK_READ "@r\n\nAC\n+\nII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
-    {"blank line before +", S(OK_READ "@r\nAC\n\n+\nII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
-    {"blank line before the quality", S(OK_READ "@r\nAC\n+\n\nII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
-    {"text before the first record", S("text\n" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
-    {"FASTA", S(">r\nAC\n"), DNA, BX_SEQ_START, 1, 1, 0},
-    {"byte order mark", S("\xef\xbb\xbf" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
-    {"empty name", S(OK_READ "@\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
-    {"empty name before a space", S(OK_READ "@ r\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
-    {"empty name before a tab", S(OK_READ "@\tr\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
-    {"CR in a name", S(OK_READ "@r\rs\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
-    {"CR in a description", S(OK_READ "@r \rs\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
-    {"CR before CRLF", S(OK_READ "@r\r\r\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
-    {"empty name, CRLF", S(OK_READ "@\r\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
-    {"CR and an empty name", S(OK_READ "@\r \nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
-    {"CR-only line endings", S("@r\rA\r+\rI\r"), DNA, BX_SEQ_TITLE, 1, 1, 0},
-    {"CR in the + line", S(OK_READ "@r\nA\n+r \r.\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
-    {"CR in the + line and another name", S(OK_READ "@r\nA\n+s\r.\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
-    {"only CRs after +", S(OK_READ "@r\nA\n+\r\r\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
-    {"U in DNA", S(OK_READ "@r\nAUT\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, 'U'},
-    {"u in DNA", S(OK_READ "@r\nAu1\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, 'u'},
-    {"T in RNA", S("@r\nACT\n+\nIII\n"), RNA, BX_SEQ_LETTER, 1, 2, 'T'},
-    {"gap", S(OK_READ "@r\nA-\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '-'},
-    {"dot", S(OK_READ "@r\nA.\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '.'},
-    {"star", S(OK_READ "@r\nA*\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '*'},
-    {"space in a sequence", S(OK_READ "@r\nA C\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, ' '},
-    {"lone CR in a sequence", S(OK_READ "@r\nA\rC\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, '\r'},
-    {"cut inside the CRLF of a sequence", S(OK_READ "@r\r\nA\r"), DNA, BX_SEQ_LETTER, 2, 6, '\r'},
-    {"NUL in a sequence", S(OK_READ "@r\nA\0\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, 0},
-    {"high byte in a sequence", S(OK_READ "@r\nA\xff\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, 0xff},
-    {"other name after +", S(OK_READ "@r d\nA\n+s d\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
-    {"longer name after +", S(OK_READ "@r\nA\n+rr\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
-    {"shorter name after +", S(OK_READ "@rr\nA\n+r\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
-    {"empty name after +", S(OK_READ "@r d\nA\n+ d\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
-    {"only a tab after +", S(OK_READ "@r\nA\n+\t\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
-    {"space in quality", S(OK_READ "@r\nAC\n+\nI \n"), DNA, BX_SEQ_QUALITY, 2, 8, ' '},
-    {"DEL in quality", S(OK_READ "@r\nAC\n+\nI\177\n"), DNA, BX_SEQ_QUALITY, 2, 8, 0x7f},
-    {"lone CR in quality", S(OK_READ "@r\nAC\n+\n\rI\n"), DNA, BX_SEQ_QUALITY, 2, 8, '\r'},
-    {"bad byte and bad length", S(OK_READ "@r\nAC\n+\nIII \n"), DNA, BX_SEQ_QUALITY, 2, 8, ' '},
-    {"quality too short", S(OK_READ "@r\nAC\n+\nI\n" OK_READ), DNA, BX_SEQ_LENGTH, 2, 8, 0},
-    {"quality too long", S(OK_READ "@r\nAC\n+\nIII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
-    {"ends after the title", S(OK_READ "@r"), DNA, BX_SEQ_END, 2, 5, 0},
-    {"ends after the sequence", S(OK_READ "@r\nA\n"), DNA, BX_SEQ_END, 2, 6, 0},
-    {"ends after +", S(OK_READ "@r\nA\n+\n"), DNA, BX_SEQ_END, 2, 7, 0},
-    {"empty read without its last line ending", S(OK_READ "@r\n\n+\n"), DNA, BX_SEQ_END, 2, 7, 0},
+    {"sequence over several lines", BYTES(OK_READ "@r\nAC\nGT\n+\nIIII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
+    {"only the quality wrapped", BYTES(OK_READ "@r\nACGT\n+\nII\nII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
+    {"blank line first", BYTES("\n" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
+    {"blank line between", BYTES(OK_READ "\n" OK_READ), DNA, BX_SEQ_START, 2, 5, 0},
+    {"blank line last", BYTES(OK_READ "\n"), DNA, BX_SEQ_START, 2, 5, 0},
+    {"blank CRLF line last", BYTES(OK_READ "\r\n"), DNA, BX_SEQ_START, 2, 5, 0},
+    {"blank line before the sequence", BYTES(OK_READ "@r\n\nAC\n+\nII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
+    {"blank line before +", BYTES(OK_READ "@r\nAC\n\n+\nII\n"), DNA, BX_SEQ_PLUS, 2, 7, 0},
+    {"blank line before the quality", BYTES(OK_READ "@r\nAC\n+\n\nII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
+    {"text before the first record", BYTES("text\n" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
+    {"FASTA", BYTES(">r\nAC\n"), DNA, BX_SEQ_START, 1, 1, 0},
+    {"byte order mark", BYTES("\xef\xbb\xbf" OK_READ), DNA, BX_SEQ_START, 1, 1, 0},
+    {"empty name", BYTES(OK_READ "@\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
+    {"empty name before a space", BYTES(OK_READ "@ r\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
+    {"empty name before a tab", BYTES(OK_READ "@\tr\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
+    {"CR in a name", BYTES(OK_READ "@r\rs\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
+    {"CR in a description", BYTES(OK_READ "@r \rs\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
+    {"CR before CRLF", BYTES(OK_READ "@r\r\r\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
+    {"empty name, CRLF", BYTES(OK_READ "@\r\nA\n+\nI\n"), DNA, BX_SEQ_NAME, 2, 5, 0},
+    {"only a CR as the name", BYTES(OK_READ "@\r \nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
+    {"CR and an empty name", BYTES(OK_READ "@ x\ry\nA\n+\nI\n"), DNA, BX_SEQ_TITLE, 2, 5, 0},
+    {"CR-only line endings", BYTES("@r\rA\r+\rI\r"), DNA, BX_SEQ_TITLE, 1, 1, 0},
+    {"CR in the + line", BYTES(OK_READ "@r\nA\n+r \r.\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
+    {"CR in the + line and another name", BYTES(OK_READ "@r\nA\n+s\r.\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
+    {"only CRs after +", BYTES(OK_READ "@r\nA\n+\r\r\nI\n"), DNA, BX_SEQ_TITLE, 2, 7, 0},
+    {"U in DNA", BYTES(OK_READ "@r\nAUT\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, 'U'},
+    {"u in DNA", BYTES(OK_READ "@r\nAu1\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, 'u'},
+    {"T in RNA", BYTES("@r\nACT\n+\nIII\n"), RNA, BX_SEQ_LETTER, 1, 2, 'T'},
+    {"gap", BYTES(OK_READ "@r\nA-\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '-'},
+    {"dot", BYTES(OK_READ "@r\nA.\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '.'},
+    {"star", BYTES(OK_READ "@r\nA*\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, '*'},
+    {"space in a sequence", BYTES(OK_READ "@r\nA C\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, ' '},
+    {"lone CR in a sequence", BYTES(OK_READ "@r\nA\rC\n+\nIII\n"), DNA, BX_SEQ_LETTER, 2, 6, '\r'},
+    {"cut inside the CRLF of a sequence", BYTES(OK_READ "@r\r\nA\r"), DNA, BX_SEQ_LETTER, 2, 6, '\r'},
+    {"NUL in a sequence", BYTES(OK_READ "@r\nA\0\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, 0},
+    {"high byte in a sequence", BYTES(OK_READ "@r\nA\xff\n+\nII\n"), DNA, BX_SEQ_LETTER, 2, 6, 0xff},
+    {"other name after +", BYTES(OK_READ "@r d\nA\n+s d\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
+    {"longer name after +", BYTES(OK_READ "@r\nA\n+rr\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
+    {"shorter name after +", BYTES(OK_READ "@rr\nA\n+r\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
+    {"empty name after +", BYTES(OK_READ "@r d\nA\n+ d\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
+    {"only a tab after +", BYTES(OK_READ "@r\nA\n+\t\nI\n"), DNA, BX_SEQ_PLUS_NAME, 2, 7, 0},
+    {"space in quality", BYTES(OK_READ "@r\nAC\n+\nI \n"), DNA, BX_SEQ_QUALITY, 2, 8, ' '},
+    {"DEL in quality", BYTES(OK_READ "@r\nAC\n+\nI\177\n"), DNA, BX_SEQ_QUALITY, 2, 8, 0x7f},
+    {"lone CR in quality", BYTES(OK_READ "@r\nAC\n+\n\rI\n"), DNA, BX_SEQ_QUALITY, 2, 8, '\r'},
+    {"bad byte and bad length", BYTES(OK_READ "@r\nAC\n+\nIII \n"), DNA, BX_SEQ_QUALITY, 2, 8, ' '},
+    {"quality too short", BYTES(OK_READ "@r\nAC\n+\nI\n" OK_READ), DNA, BX_SEQ_LENGTH, 2, 8, 0},
+    {"quality too long", BYTES(OK_READ "@r\nAC\n+\nIII\n"), DNA, BX_SEQ_LENGTH, 2, 8, 0},
+    {"ends after the title", BYTES(OK_READ "@r"), DNA, BX_SEQ_END, 2, 5, 0},
+    {"ends after the sequence", BYTES(OK_READ "@r\nA\n"), DNA, BX_SEQ_END, 2, 6, 0},
+    {"ends after +", BYTES(OK_READ "@r\nA\n+\n"), DNA, BX_SEQ_END, 2, 7, 0},
+    {"empty read without its last line ending", BYTES(OK_READ "@r\n\n+\n"), DNA, BX_SEQ_END, 2, 7, 0},
 };
 
 static void check_contract(void)
@@ -517,6 +521,14 @@ static void check_overflow(void)
         /* Fill up to the last record, or letter, that fits. */
         uint64_t left = UINT64_MAX - (letters ? s.letters : s.records);
         for (int bit = 62; bit >= 0; --bit) {
+            if (letters && !bit) {
+                /* The last letter comes in a piece. Another no longer fits, because
+                   the open record counts too, which can still end. */
+                assert(bx_seq_stats_piece(&stats, S("A")) == BX_OK);
+                assert(bx_seq_stats_piece(&stats, S("A")) == BX_OVERFLOW);
+                assert(bx_seq_stats_end(&stats) == BX_OK);
+                break;
+            }
             bx_seq_stats part = {0};
             add(&part, (bx_slice){(const uint8_t *)"A", letters != 0}, (bx_slice){0}, 0);
             for (int i = 0; i < bit; ++i) {
@@ -528,6 +540,8 @@ static void check_overflow(void)
             assert(bx_seq_stats_merge(&stats, &part) == BX_OK);
             bx_seq_stats_free(&part);
         }
+        assert(bx_seq_stats_summary(&stats, &s) == BX_OK);
+        assert((letters ? s.letters : s.records) == UINT64_MAX);
         bx_seq_stats_free(&unchanged);
         unchanged = copy(&stats);
         const bx_seq one = {.sequence = S("A")}, empty = {0};

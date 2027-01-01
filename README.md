@@ -2,7 +2,7 @@
 
 biox is a C17 library for analyzing large tables as a stream, and `bx` is the small
 command line tool built on it. Bioinformatics is the long-term focus. Today it reads plain
-tables and raw bytes, also compressed with gzip or BGZF, but no biological formats yet.
+tables, FASTQ and raw bytes, also compressed with gzip or BGZF.
 
 - **Predictable memory:** data is read as a stream, and `bx sort` keeps to a limit you set.
 - **Strict:** a bad number, an uneven row or damaged input is an error, never a silent guess.
@@ -64,6 +64,7 @@ For compressed files, add `--gzip`; `bx` never detects compression by itself.
 | `schema` | Suggest a type for each column |
 | `freq` | Count how often each value occurs |
 | `stats` | Summarize a numeric column, optionally by group |
+| `fastq stats` | Check a FASTQ file and summarize its reads |
 
 The [command line guide](docs/cli.md) explains each one, with exit codes and safe pipelines.
 
