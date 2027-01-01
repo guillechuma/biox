@@ -1,7 +1,10 @@
+import errno
+import itertools
 import json
 import math
 import os
 import re
+import resource
 import shlex
 import shutil
 import signal
@@ -337,6 +340,79 @@ for err in selected(str(2**64 - 1), data, code=3):
 assert b"exceeds" in run("head", "-n", huge + "x", code=2)
 
 
+# Values and names in reports, byte for byte. The pieces are written by hand.
+# Together their sequences put each escape first, in the middle, last and next
+# to every other. A value that is not UTF-8 escapes all its bytes from 0x80.
+PIECES = {  # bytes: (text, JSON)
+    b"a": (b"a", b"a"), "é".encode(): ("é".encode(), "é".encode()),
+    b"\\": (rb"\\", rb"\\"), b'"': (b'"', rb'\"'), b"\t": (rb"\t", rb"\t"), b"\r": (rb"\r", rb"\r"),
+    b"\0": (rb"\x00", rb"\u0000"), b"\x1f": (rb"\x1f", rb"\u001f"), b"\x7f": (rb"\x7f", rb"\u007f"),
+    b"\xff": (rb"\xff", None)}
+
+
+def check_values(values):
+    """Values maps each value to its text and JSON forms. None means hexadecimal."""
+    def member(name, value):
+        form = values[value][1]
+        return (b'{"%s_hex":"%s"' % (name, value.hex().encode()) if form is None
+                else b'{"%s":"%s"' % (name, form))
+
+    n, order = len(values), sorted(values)
+    data = b"".join(value + b"|1\n" for value in values)
+    args = ["freq", "-d", "|", "-c", "1"]
+    percent = b"%.2f%%" % (100 / n)
+    assert run(*args, data=data) == b"value\tcount\tpercent\n" + b"".join(
+        values[value][0] + b"\t1\t" + percent + b"\n" for value in order)
+    assert run(*args, "--json", data=data) == (
+        b'{"schema_version":1,"total":%d,"distinct":%d,"frequencies":[' % (n, n) +
+        b",".join(member(b"value", value) + b',"count":1}' for value in order) + b"]}\n")
+
+    args = ["stats", "-d", "|", "-c", "2", "--group-by", "1"]
+    assert run(*args, data=data) == (
+        b"group\tcount\tmissing\tmin\tmax\tsum\tmean\tvariance\tstddev\n" +
+        b"".join(text + b"\t1\t0\t1\t1\t1\t1\t0\t0\n" for text, _ in values.values()))
+    assert run(*args, "--json", data=data) == (
+        b'{"schema_version":1,"sample":false,"rows":%d,"groups":[' % n + b",".join(
+            member(b"group", value) + b',"count":1,"missing":0,"min":1,"max":1,"sum":1,'
+            b'"mean":1,"variance":0,"stddev":0}' for value in values) + b"]}\n")
+
+    names = [value for value in values if value]  # A name cannot be empty.
+    data = b"|".join(names) + b"|end\n"
+    args = ["schema", "-d", "|", "--header"]
+    assert run(*args, data=data) == b"column\ttype\tmissing\n" + b"".join(
+        text + b"\tunknown\t0\n" for text in [values[name][0] for name in names] + [b"end"])
+    assert run(*args, "--json", data=data) == b'{"schema_version":1,"rows":0,"columns":[' + b"".join(
+        member(b"name", name) + b',"index":%d,"type":"unknown","missing":0},' % i
+        for i, name in enumerate(names, 1)) + (
+        b'{"name":"end","index":%d,"type":"unknown","missing":0}]}\n' % (len(names) + 1))
+
+
+values = {}
+for length in range(4):
+    for pieces in itertools.product(PIECES, repeat=length):
+        text = b"".join(PIECES[piece][0] for piece in pieces)
+        form = b"".join(PIECES[piece][1] or b"" for piece in pieces)
+        if b"\xff" in pieces:
+            text, form = text.replace("é".encode(), rb"\xc3\xa9"), None
+        values[b"".join(pieces)] = text, form
+check_values(values)
+# The limits of UTF-8: the last code point, then a surrogate, an overlong NUL,
+# a code point that is too high and a cut sequence. Then values longer than
+# any buffer, with escapes at the ends and inside.
+long = b"x" * 70000
+check_values({
+    b"\xf4\x8f\xbf\xbf": (b"\xf4\x8f\xbf\xbf", b"\xf4\x8f\xbf\xbf"),
+    b"\xed\xa0\x80": (rb"\xed\xa0\x80", None), b"\xc0\x80": (rb"\xc0\x80", None),
+    b"\xf4\x90\x80\x80": (rb"\xf4\x90\x80\x80", None), b"a\xf0\x9f\x90": (rb"a\xf0\x9f\x90", None),
+    long: (long, long), b"\0" + long + b'"' + long + b"\\":
+        (rb"\x00" + long + b'"' + long + rb"\\", rb"\u0000" + long + rb'\"' + long + rb"\\"),
+    long + b"\xff" + long: (long + rb"\xff" + long, None), b"\x01\x7f" * 40000:
+        (rb"\x01\x7f" * 40000, rb"\u0001\u007f" * 40000)})
+# Grouped text output labels the key with the name that was given.
+assert run("stats", "--header", "-c", "n", "--group-by", 'a\\"\x1f', data=b'a\\"\x1f\tn\n').startswith(
+    b'a\\\\"\\x1f\tcount\t')
+
+
 # Pipeline reliability: late failures, closed consumers and write errors are
 # different events. Keep the three groups separate. Timeouts only bound hangs.
 TIMEOUT = 30
@@ -500,6 +576,27 @@ def test_write_error():
             assert_write_error(args, p)
 
 
+def test_write_error_in_value():
+    """The output fails after 100,000 bytes, in the middle of a long value."""
+    def limit():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (100000, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+
+    table = b'ab\x01"' * 40000 + b"|1\n"
+    for command in [["freq"], ["stats", "-c", "2", "--group-by", "1"], ["schema", "--header"]]:
+        for args in [command + ["-d", "|"], command + ["-d", "|", "--json"]]:
+            with tempfile.TemporaryFile() as output:
+                p = subprocess.run([bx, *args], input=table, stdout=output, stderr=subprocess.PIPE,
+                                   timeout=TIMEOUT, restore_signals=False, preexec_fn=limit)
+                assert_write_error(args, p)
+                if "--json" in args:
+                    assert json.loads(p.stderr)["error"]["errno"] == errno.EFBIG, p
+                else:
+                    assert p.stderr.endswith(f": {os.strerror(errno.EFBIG)}\n".encode()), p
+                output.seek(0)
+                assert output.read() == run(*args, data=table)[:100000], args
+
+
 def test_closed_stdout():
     """Only output needs an open stdout, except that a sort always does."""
     keep = ["filter", "--where", "1 > 5"]
@@ -531,5 +628,6 @@ test_closed_consumer()
 test_early_consumer()
 # 3. Ordinary write error.
 test_write_error()
+test_write_error_in_value()
 test_closed_stdout()
 print("CLI tests passed")

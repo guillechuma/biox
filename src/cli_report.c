@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* putchar_unlocked */
+#endif
 #include "cli_report.h"
 
 #include <inttypes.h>
@@ -27,6 +30,8 @@ static int valid_utf8(bx_slice s)
     return 1;
 }
 
+/* putchar would lock stdout for every byte, which dominates the run time of
+   large reports on macOS. bx prints from one thread. */
 static void print_value(bx_slice s, const char *member, int json)
 {
     int utf8 = valid_utf8(s);
@@ -45,7 +50,7 @@ static void print_value(bx_slice s, const char *member, int json)
         else if (c < 32 || c == 127 || (!utf8 && c >= 128))
             printf(json ? "\\u%04x" : "\\x%02x", c);
         else
-            putchar((int)c);
+            putchar_unlocked((int)c);
     }
     if (json)
         putchar('"');
