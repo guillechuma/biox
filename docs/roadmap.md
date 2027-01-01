@@ -89,6 +89,7 @@ support separate from general table and byte-stream semantics.
 - [015 — External sort](decisions/015-external-sort.md)
 - [016 — Same input and output file](decisions/016-same-input-output.md)
 - [017 — Installation and platforms for the first release](decisions/017-first-release.md)
+- [018 — FASTQ and FASTA (proposed)](decisions/018-sequences.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record
