@@ -45,16 +45,19 @@ in both.
 | Blank line | `BX_SEQ_START`, or the cause for the line it replaces | ignore everywhere |
 | Record does not start with `@` or `>` | `BX_SEQ_START` | `BX_SEQ_START`, before the first record only |
 | Empty name | `BX_SEQ_NAME` | same |
-| CR in a title, also from CR-only line endings | `BX_SEQ_TITLE` | same |
+| CR in a title, also from CR-only line endings | `BX_SEQ_TITLE`, also for the `+` line | same |
 | Byte outside the alphabet, including space and lone CR | `BX_SEQ_LETTER` | same |
-| Name after `+` differs. Only the name is compared; a bare `+` is normal. | `BX_SEQ_PLUS_NAME` | – |
+| Name after `+` differs or is empty. Only the name is compared; a bare `+` is normal. | `BX_SEQ_PLUS_NAME` | – |
 | Quality byte outside `!` to `~` | `BX_SEQ_QUALITY` | – |
 | Lengths differ | `BX_SEQ_LENGTH` | – |
 | File ends before the fourth line | `BX_SEQ_END` | – |
 | Repeated names | not checked | not checked |
 
 - Lines are checked in order; within a line, bytes before length. This makes the
-  reported cause unique.
+  reported cause unique. A title with both a CR and an empty name is therefore
+  `BX_SEQ_TITLE`, and so is a `+` line with both a CR and another name. The CR of a
+  CRLF ending is not content. A line that does not start with its `@` or `+` is no
+  title or `+` line, so it is `BX_SEQ_START` or `BX_SEQ_PLUS` whatever follows.
 - **An empty read at the end needs the line ending of its quality line.** Without
   it there is no fourth line: `@r\n\n+\n` is `BX_SEQ_END`.
 - A FASTQ file cut at any byte gives an error or exactly the whole reads before the
@@ -62,7 +65,8 @@ in both.
 
 ## Library
 
-Names are provisional; Q2 and Q3 review settles exact signatures.
+The Q2 part is implemented; `biox.h` documents it in full. Names for Q3 are provisional, and its
+review settles exact signatures.
 
 ```c
 /* Appended to bx_status: BX_MALFORMED, "malformed sequence file". */
@@ -88,6 +92,7 @@ typedef struct {
     uint64_t number;      /* records started, one-based */
     uint64_t line;        /* last line read, one-based */
     bx_seq_error error;   /* set only with BX_MALFORMED */
+    uint8_t byte;         /* the rejected byte, for BX_SEQ_LETTER and BX_SEQ_QUALITY */
     bx_status status;
     bx_buf storage;       /* private */
 } bx_fastq;
@@ -132,10 +137,17 @@ void bx_seq_stats_free(bx_seq_stats *stats);
 - **Line numbers.** With `BX_SEQ_END` the line is the last one present. With
   `BX_LIMIT` the long line is the one after `line` for FASTQ, and `line` itself for
   a FASTA title.
+- **The rejected byte** lets a caller explain an error. `bx` names `--alphabet rna` only
+  when a U, in either case, was rejected in DNA.
 - **Writing** checks the record first and writes nothing if reading it back would
   differ: an empty name, a space or tab in it, CR or LF in the title, a byte outside
   the "any" alphabet or quality range, or unequal lengths (`BX_INVALID`). It
-  writes LF, a bare `+` and a space before the description.
+  writes LF, a bare `+` and a space before the description. A `width` other than 0 for a
+  record with quality is `BX_INVALID` too, and so is a quality without `has_quality`, which
+  would be lost. An empty FASTA sequence gets no line.
+- **Statistics.** A call that fails leaves all totals unchanged. Pieces join them only
+  when their record ends. While a record is open, adding, merging and summarizing are
+  `BX_INVALID`, because each would miss or split it. An empty piece opens nothing.
 - **Reverse complement** keeps case and handles every ambiguity code. It returns
   `BX_INVALID` for a letter outside the alphabet. Reversing a read's quality is a
   separate, explicit step.
@@ -150,12 +162,14 @@ All counts are integers. Merging and order therefore cannot change a result.
 | N50 | The largest length L such that records of length L or more hold at least half of all letters. 0 if there are records but no letters. |
 | GC | (G + C) / (A + C + G + T + U), both cases. SeqKit divides by all letters. |
 | Other letters | Accepted letters that are not A, C, G, T or U: the ambiguity codes. They are not errors. |
-| Q20, Q30 | Share of bases with a score of at least 20, or 30 |
+| Q20, Q30 | Share of bases with a score of at least 20, or 30. All quality values count only bases that have a score. |
 | Mean error | Sum of count × 10^(−score/10), divided by bases. 94 literal weights, added from the highest score to the lowest. |
 | Mean quality | −10 log10(mean error), over all bases, not the mean of scores or read averages. 50 bases at Q2 and 50 at Q40 give Q5, not Q21. |
 
-A value with a zero denominator is undefined: `null` in JSON, `NA` in text. A count
-that does not fit 64 bits is `BX_OVERFLOW`.
+A value with a zero denominator is undefined: `null` in JSON, `NA` in text. So are the
+lengths without records and the scores without quality. A count that does not fit 64 bits is
+`BX_OVERFLOW`. The summary returns `BX_FENV` in an unsupported rounding mode
+([ADR 012](012-floating-point-environment.md)); counting and merging use only integers.
 
 **Same bytes everywhere.** The mean error uses only basic operations and had the
 same bits on macOS ARM64 and on glibc ARM64 and x86-64. `log10` did not. The library therefore
@@ -176,18 +190,22 @@ bx fasta stats genome.fa --alphabet dna
   `mean_length`, `n50`; for DNA and RNA `gc`, `other_letters`; for FASTQ
   `lowest_score`, `highest_score`, `q20`, `q30`, `mean_error`, `mean_quality`.
   Shares are fractions from 0 to 1. Text shows the same values in the same order.
-- The report appears only after the whole input is read and closed without error.
+- The report appears only after the whole input is read and closed without error. In an
+  unsupported rounding mode, `bx` exits 1 before it opens the input.
+- `bx` sets no limit on a FASTQ record. Library callers cap `bx_lines`.
+- `bx commands --json` lists the command as `"name":"fastq stats"`, after the existing
+  entries, which do not change.
 
 | Exit | Cause |
 | --- | --- |
 | 0 | The whole file is valid under the chosen alphabet |
-| 1 | Allocation, overflow, or a title over the limit |
+| 1 | Allocation, overflow, unsupported rounding, or a title over the limit |
 | 2 | Usage |
 | 3 | `BX_MALFORMED`, damaged or cut gzip |
 | 4 | Input or output failure |
 
 ```text
-bx: reads.fq: record 3, line 12: sequence and quality lengths differ
+bx: reads.fq: record 3, line 12: sequence and quality lengths differ; FASTQ with wrapped lines is not supported
 ```
 
 JSON errors add `record` and `line` to the existing `code` and `message`. Some

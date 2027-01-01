@@ -33,6 +33,18 @@ static void scalar(int mode)
     assert(bx_moments_summary(&acc, 0, &summary) == expected);
     assert(summary.mean == (nearest ? DBL_MAX : 7));
 
+    /* Counting reads needs no rounding. Their summary does, even without reads. */
+    bx_seq_stats reads = {0}, merged = {0};
+    const bx_seq read = {.sequence = S("ACG"), .quality = S("I5!"), .has_quality = 1};
+    bx_seq_summary seq = {.mean_length = 7};
+    assert(bx_seq_stats_summary(&reads, &seq) == expected && seq.mean_length == (nearest ? 0 : 7));
+    assert(bx_seq_stats_add(&reads, &read) == BX_OK && bx_seq_stats_end(&reads) == BX_OK);
+    assert(bx_seq_stats_merge(&merged, &reads) == BX_OK);
+    seq.mean_length = 7;
+    assert(bx_seq_stats_summary(&merged, &seq) == expected && seq.mean_length == (nearest ? 1.5 : 7));
+    bx_seq_stats_free(&reads);
+    bx_seq_stats_free(&merged);
+
     bx_type type = BX_TYPE_BOOL;
     assert(bx_type_infer(S("1e400"), &type) == expected);
     assert(type == (nearest ? BX_TYPE_TEXT : BX_TYPE_BOOL));

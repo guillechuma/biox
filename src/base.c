@@ -23,6 +23,7 @@ const char *bx_status_string(bx_status status)
     case BX_TRUNCATED: return "truncated compressed input";
     case BX_CORRUPT: return "corrupt compressed input";
     case BX_TEMP: return "temporary storage error";
+    case BX_MALFORMED: return "malformed sequence file";
     }
     return "unknown status";
 }

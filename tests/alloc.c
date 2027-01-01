@@ -1,8 +1,9 @@
 /* Fail every allocation of each scan, standalone decimal conversion, CLI
-   column list, gzip source and bx --gzip command in turn (G08), and every read
-   of the last two. Also fail the close of stdout that ends every bx command.
+   column list, FASTQ reader, sequence statistics, gzip source and bx --gzip
+   command in turn (G08), every read of the last two and every write of a
+   sequence. Also fail the close of stdout that ends every bx command.
    The Makefile compiles their sources for this test with the allocator, locale,
-   read(2), close(2) and inflateInit2_ calls renamed to the wrappers below. zlib
+   read(2), fwrite, close(2) and inflateInit2_ calls renamed to the wrappers below. zlib
    allocates through the library, so its allocations fail too. Those inside libc
    are not counted. */
 #ifndef _GNU_SOURCE
@@ -100,6 +101,18 @@ ssize_t test_read(int fd, void *data, size_t size)
         return -1;
     }
     return read(fd, data, size);
+}
+
+static size_t writes, bad_write; /* bad_write zero never fails */
+size_t test_fwrite(const void *data, size_t size, size_t count, FILE *out);
+
+size_t test_fwrite(const void *data, size_t size, size_t count, FILE *out)
+{
+    if (++writes == bad_write) {
+        errno = ENOSPC;
+        return 0;
+    }
+    return fwrite(data, size, count, out);
 }
 
 /* As a file system that reports a failed write only on the last close of the
@@ -355,6 +368,166 @@ static void inject_columns(void)
     printf("columns: %zu allocation failures\n", points);
 }
 
+/* All counts, in an order that does not depend on capacities. */
+static void describe_stats(const bx_seq_stats *stats, snapshot *s)
+{
+    uint64_t letters = 0, records = 0, count;
+    s->len = 0;
+    add(s, &stats->records, sizeof stats->records);
+    add(s, &stats->letters, sizeof stats->letters);
+    add(s, &stats->gc, sizeof stats->gc);
+    add(s, &stats->other, sizeof stats->other);
+    add(s, stats->scores, sizeof stats->scores);
+    add(s, &stats->open, sizeof stats->open);
+    for (uint64_t length = 0; length < 100; ++length) {
+        bx_slice key = {(const uint8_t *)&length, sizeof length};
+        if (bx_map_get(&stats->lengths, key, &count) != BX_OK)
+            count = 0;
+        add(s, &count, sizeof count);
+        records += count;
+        letters += count * length;
+    }
+    assert(records == stats->records && letters == stats->letters);
+}
+
+enum { ADD, PIECE, END, MERGE };
+
+/* A failed call changes no count, and the same call then works. */
+static void count_step(int step, bx_seq_stats *stats, const bx_seq *record, const bx_seq_stats *from)
+{
+    static snapshot before, after;
+    describe_stats(stats, &before);
+    for (int tries = 0;; ++tries) {
+        size_t start = calls;
+        bx_status status = step == ADD ? bx_seq_stats_add(stats, record) :
+                           step == PIECE ? bx_seq_stats_piece(stats, record->sequence) :
+                           step == END ? bx_seq_stats_end(stats) : bx_seq_stats_merge(stats, from);
+        int failed = fail_at > start && fail_at <= calls;
+        assert(status == (failed ? BX_NOMEM : BX_OK) && tries <= failed + 1);
+        if (!failed)
+            return;
+        describe_stats(stats, &after);
+        assert(same(&before, &after));
+    }
+}
+
+/* Read all, count records whole or in pieces, merge and summarize. Returns
+   BX_NOMEM only if the reader failed: its failures are terminal. */
+static bx_status count_sequences(FILE *in, bx_seq_summary *out)
+{
+    uint8_t scratch[16];
+    rewind(in);
+    bx_reader reader = bx_reader_init(in, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, SIZE_MAX);
+    bx_fastq fastq = bx_fastq_init(&lines, BX_ALPHABET_DNA);
+    bx_seq_stats scored = {0}, pieces = {0};
+    calls = 0;
+    bx_status status;
+    while ((status = bx_fastq_next(&fastq)) == BX_OK) {
+        count_step(ADD, &scored, &fastq.record, NULL);
+        /* Twice the length of every other read, so that merging adds entries. */
+        for (uint64_t i = 0; i <= fastq.number % 2; ++i)
+            count_step(PIECE, &pieces, &fastq.record, NULL);
+        count_step(END, &pieces, NULL, NULL);
+    }
+    if (status == BX_NOMEM) {
+        size_t before = calls;
+        assert(bx_fastq_next(&fastq) == BX_NOMEM && calls == before);
+        assert(!fastq.record.name.len && !fastq.record.sequence.len && !fastq.record.has_quality);
+        assert(fastq.error == BX_SEQ_NONE && scored.records == pieces.records);
+        assert(scored.records + 1 >= fastq.number);
+    } else {
+        assert(status == BX_EOF);
+        status = BX_OK;
+        count_step(MERGE, &scored, NULL, &pieces);
+        bx_seq_summary s = {.records = 42};
+        size_t start = calls;
+        bx_status first = bx_seq_stats_summary(&scored, &s);
+        int failed = fail_at > start && fail_at <= calls;
+        assert(first == (failed ? BX_NOMEM : BX_OK) && (s.records == 42) == failed);
+        if (failed)
+            assert(bx_seq_stats_summary(&scored, &s) == BX_OK);
+        *out = s;
+    }
+    bx_seq_stats_free(&scored);
+    bx_seq_stats_free(&pieces);
+    bx_fastq_free(&fastq);
+    bx_lines_free(&lines);
+    assert(!live);
+    return status;
+}
+
+static void inject_sequences(void)
+{
+    /* Enough distinct lengths to grow every table several times. */
+    enum { READS = 40 };
+    FILE *in = tmpfile();
+    assert(in);
+    for (int i = 0; i < READS; ++i) {
+        assert(fprintf(in, "@read%d some text\n", i) > 0);
+        for (int part = 0; part < 2; ++part) {
+            for (int k = 0; k < i; ++k)
+                assert(putc(part ? '!' + k : "ACGTN"[k % 5], in) != EOF);
+            assert(fputs(part ? "\n" : "\n+\n", in) != EOF);
+        }
+    }
+    bx_seq_summary expected = {0}, actual;
+    assert(count_sequences(in, &expected) == BX_OK);
+    assert(expected.records == 2 * READS && expected.longest == 2 * (READS - 2));
+    size_t points = calls, terminal = 0;
+    assert(points > 10);
+    for (size_t n = 1; n <= points; ++n) {
+        fail_at = n;
+        bx_status status = count_sequences(in, &actual);
+        fail_at = 0;
+        assert(status == BX_NOMEM || (status == BX_OK && actual.records == expected.records &&
+                                      actual.letters == expected.letters && actual.n50 == expected.n50 &&
+                                      actual.scored == expected.scored &&
+                                      actual.mean_error == expected.mean_error));
+        terminal += status == BX_NOMEM;
+    }
+    assert(terminal && terminal < points); /* both the reader and the counts allocate */
+    assert(!fclose(in));
+    printf("sequences: %zu allocation failures\n", points);
+}
+
+/* Fail every write in turn. Nothing follows the first failure. */
+static void inject_writes(void)
+{
+    static const uint8_t letters[] = "ACGTN", scores[] = "!~I@+";
+    bx_seq record = {.name = {letters, 2}, .description = {letters, 3}, .sequence = {letters, 5},
+                     .quality = {scores, 5}, .has_quality = 1};
+    size_t failures = 0;
+    for (size_t width = 0; width < 3; ++width) {
+        FILE *out = tmpfile();
+        char whole[64], part[64];
+        writes = 0;
+        assert(out && bx_seq_write(&record, width, out) == BX_OK);
+        size_t points = writes, len = (size_t)ftell(out);
+        assert(points > 5 && len < sizeof whole);
+        rewind(out);
+        assert(fread(whole, 1, len, out) == len && !fclose(out));
+        for (size_t n = 1; n <= points; ++n) {
+            out = tmpfile();
+            assert(out);
+            writes = 0;
+            bad_write = n;
+            assert(bx_seq_write(&record, width, out) == BX_IO && errno == ENOSPC && writes == n);
+            bad_write = 0;
+            size_t written = (size_t)ftell(out);
+            assert(written < len);
+            rewind(out);
+            assert(fread(part, 1, written, out) == written && !memcmp(part, whole, written));
+            assert(!fclose(out));
+        }
+        failures += points;
+        record.quality = (bx_slice){0}; /* then FASTA, with and without short lines */
+        record.has_quality = 0;
+    }
+    assert(!live);
+    printf("sequences: %zu write failures\n", failures);
+}
+
 /* The same line, long enough for matches, repeated in one member or many. */
 static FILE *compressed_lines(size_t lines, size_t members)
 {
@@ -529,6 +702,8 @@ static const char *const commands[][8] = {
     {"sort", "--header", "--number-desc", "n", "--text", "1"},
     {"schema", "--header"}, {"validate", "--header"}
 };
+/* This one reads another file. */
+static const char *const read_commands[][8] = {{"fastq", "stats"}};
 
 enum { TEXT = 4096 }; /* room for --help */
 
@@ -634,12 +809,12 @@ static void inject_close(const char *path)
     printf("bx: %zu close failures\n", 2 * (2 * n + 2 * r + f));
 }
 
-static void inject_cli(const char *path, off_t size)
+static void inject_cli(const char *const (*list)[8], size_t count, const char *path, off_t size)
 {
     char out[TEXT], err[TEXT], expected[TEXT], message[512];
     size_t failures = 0;
-    for (size_t i = 0; i < 2 * sizeof commands / sizeof *commands; ++i) {
-        const char *const *command = commands[i / 2];
+    for (size_t i = 0; i < 2 * count; ++i) {
+        const char *const *command = list[i / 2];
         int from_stdin = i % 2;
         const char *source = from_stdin ? "stdin" : path;
         int partial = !strcmp(command[0], "head") || !strcmp(command[0], "filter") ||
@@ -686,7 +861,7 @@ static void inject_cli(const char *path, off_t size)
         assert(!strcmp(err, message));
         assert(!truncate(path, size)); /* restores the last byte, which is zero */
     }
-    printf("bx --gzip: %zu allocation failures\n", failures);
+    printf("bx %s%s --gzip: %zu allocation failures\n", list[0][0], count > 1 ? ", ..." : "", failures);
 }
 
 static char path[] = "/tmp/biox-alloc-XXXXXX";
@@ -698,21 +873,32 @@ static void remove_file(int signal_number)
     unlink(path);
 }
 
-static void check_cli(void)
+/* Replace the contents of path and return its size. */
+static off_t compress_text(const char *text)
 {
-    int fd = mkstemp(path);
-    assert(fd >= 0);
-    assert(signal(SIGABRT, remove_file) != SIG_ERR);
-    gzFile gz = gzdopen(fd, "wb");
-    assert(gz && gzputs(gz, "k\tn\na\t1\nb\t2.5\n") > 0 && gzclose(gz) == Z_OK);
+    gzFile gz = gzopen(path, "wb");
+    assert(gz && gzputs(gz, text) > 0 && gzclose(gz) == Z_OK);
     FILE *f = fopen(path, "rb");
     assert(f && !fseeko(f, 0, SEEK_END));
     off_t size = ftello(f);
     assert(size > 0);
     inflate_directly(f);
     assert(!fclose(f));
+    return size;
+}
+
+static void check_cli(void)
+{
+    int fd = mkstemp(path);
+    assert(fd >= 0 && !close(fd));
+    assert(signal(SIGABRT, remove_file) != SIG_ERR);
+    off_t size = compress_text("k\tn\na\t1\nb\t2.5\n");
     inject_close(path);
-    inject_cli(path, size);
+    inject_cli(commands, sizeof commands / sizeof *commands, path, size);
+    size = compress_text("@r1 x\nACGTN\n+\nIIII!\n@r2\n\n+\n\n");
+    fail_close(read_commands[0], path, 0);
+    fail_close((const char *const[8]){"fastq", "stats", "--json"}, path, 1);
+    inject_cli(read_commands, 1, path, size);
     assert(!unlink(path));
     assert(signal(SIGABRT, SIG_DFL) != SIG_ERR);
 }
@@ -736,6 +922,8 @@ int main(void)
     inject("filter", filter, old, decimals);
     inject_decimal();
     inject_columns();
+    inject_sequences();
+    inject_writes();
     inject_gzip();
     check_version();
     check_cli();

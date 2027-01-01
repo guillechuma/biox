@@ -16,8 +16,9 @@ arguments: classify the whole token as a position or name, then convert.
 | Numbers | `numeric.c`, `moments.c`, `groups.c` | Signed and decimal parsing, numeric streams, mergeable and grouped summaries |
 | Tables | `table.c` | Row iteration, structural checks, name lookup and projection |
 | Sorting | `sort.c`, `sort_order.c`, `sort_rows.c`, `sort_runs.c`, `sort_temp.c` | Sort tables in a fixed amount of memory, with temporary files |
+| Sequences | `seq.c`, `fastq.c`, `seq_stats.c` | Alphabets, titles and writing; FASTQ records; mergeable sequence statistics |
 | Operations | `text.c`, `freq.c` | Inspect, head, aggregate and rank frequencies |
-| Presentation | `cli.c`, `cli_report.c`, `cli_table.c`, `cli_sort.c` | Flags, files, diagnostics, JSON and human output |
+| Presentation | `cli.c`, `cli_common.c`, `cli_report.c`, `cli_table.c`, `cli_sort.c`, `cli_seq.c` | Flags, files, diagnostics, JSON and human output |
 
 ## Frequency counting as an example
 
@@ -222,11 +223,40 @@ Nothing else differs. `cli_sort.py` compares `bx` with the same model as
 `sort_model.py`. Repeating a key thousands of times gives it several merge passes
 at 1 MiB.
 
+## Sequences
+
+These follow [ADR 018](decisions/018-sequences.md).
+
+**Letters.** `seq.c` holds one table with a byte of flags for each of the 256 bytes: the
+alphabets that accept it, whether it is G or C, and whether it is other than A, C, G, T or U.
+Checking a sequence combines the flags of all its bytes and looks for the bad one only if there
+is one. `seq.h` shares the table with the reader and the statistics.
+
+**FASTQ.** `bx_fastq` reads four lines through `bx_lines`. A line expires when the next one is
+read, so the title and sequence are copied into one reused buffer. The quality stays in the
+line buffer. Nothing else is stored, so memory follows the longest record.
+
+**Errors.** A line number is counted when its line was read, a record number when its first
+line was. Each check returns at once, so the order of the code is the order in the contract.
+
+**Statistics.** `bx_seq_stats` holds integers only: totals, 94 score counts and a `bx_map` from
+length to number of records. The summary sorts the lengths for N50, and adds the error weights
+from the highest score to the lowest. So neither the order of records nor map order can change a
+bit of the result. Letters that arrive in pieces are counted apart and join the totals when
+their record ends. Before a merge changes anything, it makes room for all new lengths.
+
+**CLI.** `cli_seq.c` runs `bx fastq stats` from its arguments to its report. It prints the mean
+quality, because `log10` is not the same everywhere. Input, diagnostics and the end of output come
+from `cli_common.c`, as for all commands.
+
+**Tests.** `fastq_model.py` is a separate model that splits whole files. `fastq.c` compares the
+library with it, and `cli_fastq.py` compares `bx`. `fuzz_fastq.c` has a third reader, in C.
+
 ## Closed standard streams
 
 A file opened while stdout is closed gets descriptor 1, and output would go into
 it. On macOS that can overwrite the input: opening `/dev/fd/3` duplicates
-descriptor 3, which may be writable. So `open_input` in `cli.c`, the only place
+descriptor 3, which may be writable. So `cli_open_input` in `cli_common.c`, the only place
 where `bx` opens its input, moves the file above descriptor 2. Only a sort opens
 files after that, and it requires an open stdout. So if stdout is open, `bx` also
 opens `/dev/null` on a closed stdin or stderr, in the direction that makes its use
@@ -236,14 +266,14 @@ to open outputs first.
 
 ## Output to the input file
 
-After opening the input, `run` in `cli.c` compares it with stdout, once for all
-commands ([ADR 016](decisions/016-same-input-output.md)). It calls `fstat` on both
+After opening the input, every command calls `cli_is_stdout` in `cli_common.c` to compare it with
+stdout ([ADR 016](decisions/016-same-input-output.md)). That calls `fstat` on both
 descriptors, not `stat` on a path, so links, `-` and redirections need no special
 cases. If stdout is closed, `fstat` fails and the rules above apply.
 
 ## Closing stdout
 
-Every successful `bx` run, `--help` included, ends in `finish` in `cli.c`. It
+Every successful `bx` run, `--help` included, ends in `cli_finish` in `cli_common.c`. It
 flushes stdout, then closes it, because some file systems report a failed write
 only then. A duplicate would not do: macOS closes the file only with its last
 reference. For the same reason, if another process or stderr (`2>&1`) still has

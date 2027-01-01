@@ -14,7 +14,7 @@ extern "C" {
 typedef enum {
     BX_OK, BX_EOF, BX_INVALID, BX_OVERFLOW, BX_NOMEM, BX_IO, BX_LIMIT, BX_NOT_FOUND, BX_RANGE,
     BX_NO_HEADER, BX_EMPTY_NAME, BX_DUPLICATE_NAME, BX_WIDTH, BX_FENV,
-    BX_TRUNCATED, BX_CORRUPT, BX_TEMP
+    BX_TRUNCATED, BX_CORRUPT, BX_TEMP, BX_MALFORMED
 } bx_status;
 
 const char *bx_status_string(bx_status status);
@@ -477,6 +477,125 @@ typedef struct {
 bx_status bx_groups_read(bx_table *table, bx_column_ref group, bx_column_ref value,
                          bx_slice missing_token, bx_groups *result);
 void bx_groups_free(bx_groups *groups);
+
+/* FASTQ and FASTA (ADR 018). Each alphabet accepts both cases.
+   ANY: A-Z, '*', '-' and '.'. DNA: A C G T R Y S W K M B D H V N. RNA: the same
+   with U instead of T. PROTEIN: A-Z and '*'. */
+typedef enum {
+    BX_ALPHABET_ANY, BX_ALPHABET_DNA, BX_ALPHABET_RNA, BX_ALPHABET_PROTEIN
+} bx_alphabet;
+
+/* Why a file is BX_MALFORMED. */
+typedef enum {
+    BX_SEQ_NONE,
+    BX_SEQ_START,       /* a record does not start with '@' or '>' */
+    BX_SEQ_NAME,        /* empty name */
+    BX_SEQ_TITLE,       /* CR in a title or in the + line */
+    BX_SEQ_LETTER,      /* byte outside the alphabet */
+    BX_SEQ_PLUS,        /* the third line does not start with '+' */
+    BX_SEQ_PLUS_NAME,   /* the name after '+' is not the record's */
+    BX_SEQ_QUALITY,     /* quality byte outside '!' to '~' */
+    BX_SEQ_LENGTH,      /* sequence and quality lengths differ */
+    BX_SEQ_END          /* the file ends before the fourth line */
+} bx_seq_error;
+
+const char *bx_seq_error_string(bx_seq_error error);
+
+/* A record with borrowed parts. The name ends at the first space or tab of the
+   title; the description is all that follows that byte. Quality bytes are a
+   score plus 33. An empty quality differs from none: has_quality tells. */
+typedef struct {
+    bx_slice name, description, sequence, quality;
+    int has_quality;
+} bx_seq;
+
+/* Reads four-line FASTQ. Borrows lines exclusively, from their current position.
+   Do not copy. Always call bx_fastq_free. The alphabet is the caller's choice. */
+typedef struct {
+    bx_lines *lines;
+    bx_alphabet alphabet;
+    bx_seq record;        /* borrowed until the next read or free */
+    uint64_t number;      /* records started, one-based: their first line was read */
+    uint64_t line;        /* last line read, one-based */
+    bx_seq_error error;   /* set only with BX_MALFORMED */
+    uint8_t byte;         /* the rejected byte, for BX_SEQ_LETTER and BX_SEQ_QUALITY */
+    bx_status status;
+    bx_buf storage;       /* private */
+} bx_fastq;
+
+bx_fastq bx_fastq_init(bx_lines *lines, bx_alphabet alphabet);
+/* BX_OK sets record. Any other status is terminal, repeats and empties record.
+   BX_EOF: every record was complete and valid.
+   BX_MALFORMED: error is the cause, in record number, on line. Lines are checked
+   in order; within a line, bytes come before the name or length. With BX_SEQ_END,
+   line is the last one present. Repeated names are not checked.
+   BX_INVALID: unknown alphabet, before reading, or from lines.
+   Others come from lines or allocation. With BX_LIMIT the long line is line + 1.
+   Memory: two buffers that at most double as they grow, one for the longest
+   title and sequence together, and one in lines for the longest line. Cap lines
+   for untrusted input. */
+bx_status bx_fastq_next(bx_fastq *reads);
+/* Does not free lines. */
+void bx_fastq_free(bx_fastq *reads);
+
+/* Write FASTQ if the record has quality, otherwise FASTA with at most width
+   letters per line, or all on one line if width is 0. Writes LF, a bare '+' and
+   a space before a nonempty description. An empty FASTA sequence has no line.
+   BX_INVALID, with nothing written, if width is not 0 for FASTQ or if reading it
+   back would differ: an empty name, a space or tab in it, CR or LF in the title,
+   a byte outside BX_ALPHABET_ANY or '!' to '~', unequal lengths, or a quality
+   without has_quality. After BX_IO part may have been written. Caller flushes
+   and closes out (see bx_write). */
+bx_status bx_seq_write(const bx_seq *record, size_t width, FILE *out);
+
+/* Counts over records. Zero-initialize. Owns memory: never shallow-copy, and
+   always call bx_seq_stats_free. Fields are private. Only integers are added, so
+   neither order nor merging changes a result.
+   Memory: fixed tables and one entry per distinct length.
+   Failed calls leave all counts unchanged. BX_OVERFLOW: a count exceeds 64 bits. */
+typedef struct {
+    uint64_t records, letters, gc, other;
+    uint64_t scores[94];
+    bx_map lengths;
+    struct { uint64_t letters, gc, other; } open;
+} bx_seq_stats;
+
+/* Add a whole record. Names are not looked at. BX_INVALID for a byte outside
+   BX_ALPHABET_ANY or '!' to '~', unequal lengths, or a quality without
+   has_quality. */
+bx_status bx_seq_stats_add(bx_seq_stats *stats, const bx_seq *record);
+/* Add part of a sequence without quality. Its letters are kept apart until
+   bx_seq_stats_end counts the record. An empty piece changes nothing. Between a
+   nonempty piece and the end, the other functions but free return BX_INVALID. */
+bx_status bx_seq_stats_piece(bx_seq_stats *stats, bx_slice piece);
+/* End a record given in pieces, or add an empty one if there were none. After a
+   failure the record is still open. */
+bx_status bx_seq_stats_end(bx_seq_stats *stats);
+/* Add the counts of other records. from is not changed. */
+bx_status bx_seq_stats_merge(bx_seq_stats *into, const bx_seq_stats *from);
+
+/* Undefined values are zero. They are, without records: shortest to n50; if
+   other_letters equals letters: gc; if scored is zero: all that follow it. */
+typedef struct {
+    uint64_t records, letters;
+    uint64_t shortest, longest;
+    double mean_length;
+    uint64_t n50;           /* the largest length L such that records of length L
+                               or more hold at least half of all letters */
+    double gc;              /* (G + C) / (A + C + G + T + U) */
+    uint64_t other_letters; /* not A, C, G, T or U */
+    uint64_t scored;        /* letters that have a score */
+    int lowest_score, highest_score;
+    double q20, q30;        /* share of scores of at least 20, or 30 */
+    double mean_error;      /* mean of 10^(-score/10); the mean quality is
+                               -10 log10 of it */
+} bx_seq_summary;
+
+/* Needs round-to-nearest (ADR 012), even without records: otherwise BX_FENV.
+   Allocates for the distinct lengths during the call. */
+bx_status bx_seq_stats_summary(const bx_seq_stats *stats, bx_seq_summary *out);
+/* Release and reset, ready for new records. */
+void bx_seq_stats_free(bx_seq_stats *stats);
 
 /* Zero-initialize. LF delimits lines; a final unterminated line counts. */
 typedef struct {

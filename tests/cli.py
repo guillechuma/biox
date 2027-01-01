@@ -604,7 +604,7 @@ def test_closed_stdout():
     silent = [(["head", "-n", "0"], b"1\n"), (["head"], b""), (keep, b"1\n"), (keep, b""),
               (["select", "-c", "1"], b"")]
     failing = [(["sort", "--text", "1"], b""), (["head"], b"1\n"), (["inspect"], b""),
-               (["inspect", "--json"], b""), (["--help"], b""), (["--version"], b""),
+               (["inspect", "--json"], b""), (["fastq", "stats"], b""), (["--help"], b""), (["--version"], b""),
                (["commands", "--json"], b"")]
     with tempfile.TemporaryDirectory() as d:
         table = Path(d, "table")
@@ -631,7 +631,8 @@ def test_input_unchanged():
     cases += [(args + packed, gzip.compress(rows, 1), 0) for args in [
         ["head", "-n", "99999999"], ["filter", "--where", "1 >= 0"], ["select", "-c", "1"]]]
     cases += [(args + text, rows + b"bad\n", 3) for args in [
-        ["stats"], ["stats", "--json"], ["filter", "--where", "1 < 0"]]]
+        ["stats"], ["stats", "--json"], ["filter", "--where", "1 < 0"], ["fastq", "stats"]]]
+    cases.append((["fastq", "stats", *text], b"@r\nACGT\n+\nIIII\n" * 9000, 0))
     with tempfile.TemporaryDirectory() as d:
         table = Path(d, "table")
         for args, data, code in cases:
@@ -707,7 +708,7 @@ def test_same_file():
     # A sort of this much data would need the directory, which does not exist.
     spill = [*sort, "--memory", "1M", "--temp-dir", "missing"]
     commands = [head, ["filter", "--where", "1 >= 0"], ["select", "-c", "1"], sort, spill, ["inspect"],
-                ["freq"], ["stats", "-c", "1"], ["schema"], ["validate"]]
+                ["freq"], ["stats", "-c", "1"], ["schema"], ["validate"], ["fastq", "stats"]]
     cases = [(args, "a", ">> a", "a", rows) for args in commands]
     cases += [([*args, "--json"], "a", ">> a", "a", rows) for args in commands[5:]]
     for args in [head, sort]:

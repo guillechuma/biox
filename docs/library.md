@@ -17,6 +17,8 @@ parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux).
 - [Infer types](#infer-types)
 - [Rank frequencies](#rank-frequencies)
 - [Summarize numbers](#summarize-numbers)
+- [Read and write FASTQ](#read-and-write-fastq)
+- [Summarize sequences](#summarize-sequences)
 
 Pass valid pointers unless documented otherwise. Slices borrow bytes. Buffers own heap storage and must be freed. Arenas borrow fixed storage and never grow. Readers borrow both the stream and scratch space; callers close streams. The API is experimental.
 
@@ -328,3 +330,78 @@ exponent marker, or a dot followed by a digit, start a decimal candidate.
 Even malformed candidates such as `1e+` can therefore return `BX_FENV`.
 Update exhaustive status handlers for the appended enum value;
 see [ADR 012](decisions/012-floating-point-environment.md).
+
+## Read and write FASTQ
+
+`bx_fastq` returns one checked record at a time. This program copies standard input and
+stops at the first error:
+
+```c
+#include "biox.h"
+#include <inttypes.h>
+
+int main(void)
+{
+    static uint8_t scratch[65536];
+    bx_reader reader = bx_reader_init(stdin, scratch, sizeof scratch);
+    bx_lines lines = bx_lines_init(&reader, 64 * 1024 * 1024); /* 64 MiB per line */
+    bx_fastq reads = bx_fastq_init(&lines, BX_ALPHABET_DNA);
+    bx_status status;
+    while ((status = bx_fastq_next(&reads)) == BX_OK)
+        if ((status = bx_seq_write(&reads.record, 0, stdout)) != BX_OK)
+            break;
+    if (status == BX_EOF)
+        status = fflush(stdout) ? BX_IO : BX_OK;
+    if (status == BX_MALFORMED)
+        fprintf(stderr, "record %" PRIu64 ", line %" PRIu64 ": %s\n", reads.number, reads.line,
+                bx_seq_error_string(reads.error));
+    else if (status != BX_OK)
+        fprintf(stderr, "%s\n", bx_status_string(status));
+    bx_fastq_free(&reads);
+    bx_lines_free(&lines);
+    return status != BX_OK;
+}
+```
+
+- **Records are borrowed** until the next read or free. Copy what you keep.
+- **Only `BX_EOF` means that the whole file was valid.** Records before an error were complete.
+  After `BX_MALFORMED`, `error` is the cause, and `byte` is the rejected byte if the cause is
+  `BX_SEQ_LETTER` or `BX_SEQ_QUALITY`. [The command line guide](cli.md#check-and-summarize-fastq)
+  lists the rules.
+- **You choose the alphabet.** `BX_ALPHABET_ANY` also accepts gaps, `.` and `*`.
+- **Untrusted input.** Set a line limit, as above. `BX_LIMIT` then means that the line after
+  `line` is too long.
+- **Gzip.** Make the reader with [`bx_gzip_reader`](#read-gzip-and-bgzf). Nothing else changes.
+- **`bx_seq_write`** writes FASTQ if the record has quality, otherwise FASTA with lines of
+  `width` letters. It refuses a record that would read back differently. It does not copy the
+  original text after `+` or the original line endings.
+
+Code that handles every `bx_status` needs a case for `BX_MALFORMED`.
+
+## Summarize sequences
+
+Zero-initialize a `bx_seq_stats`. Given an initialized `bx_fastq reads`:
+
+```c
+bx_seq_stats stats = {0};
+bx_seq_summary s;
+bx_status status;
+while ((status = bx_fastq_next(&reads)) == BX_OK)
+    if ((status = bx_seq_stats_add(&stats, &reads.record)) != BX_OK)
+        break;
+if (status == BX_EOF && bx_seq_stats_summary(&stats, &s) == BX_OK)
+    printf("%" PRIu64 " reads, N50 %" PRIu64 "\n", s.records, s.n50);
+bx_seq_stats_free(&stats);
+```
+
+- **Merging is exact.** All counts are integers, so `bx_seq_stats_merge` gives the same summary
+  for any split and order. Merge disjoint parts only.
+- **Long sequences** can be counted in pieces: call `bx_seq_stats_piece` for each, then
+  `bx_seq_stats_end`. Until then the record is open: it is not in the counts, and adding
+  whole records, merging and summarizing return `BX_INVALID`.
+- **Quality values** cover only letters that have a score. `scored` counts them.
+- **Undefined values are zero.** `biox.h` says how to recognize them.
+- The library returns the mean error. For the mean quality, take −10 log10 of it and print few
+  decimals: the last digits of `log10` differ between systems.
+- The summary needs [round-to-nearest](#floating-point-environment), even for no records.
+  Counting and merging do not.

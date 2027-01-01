@@ -12,6 +12,7 @@ for the C interface, see [the library guide](library.md).
 - [Infer column types](#infer-column-types)
 - [Count frequencies](#count-frequencies)
 - [Summarize numeric values](#summarize-numeric-values)
+- [Check and summarize FASTQ](#check-and-summarize-fastq)
 
 ## Input, output and exit codes
 
@@ -25,7 +26,7 @@ printf 'a\nb' | ./bx inspect --json
 
 All file operations accept one file, `-`, or omitted input for stdin. Use `--` before a filename beginning with a dash. `inspect` counts LF bytes as newlines and includes a nonempty final fragment in the line count. Empty input has zero lines. `head` copies up to N lines (default 10) without changing CRLF, embedded NULs, or missing final newlines. Neither `head` nor `inspect` buffers whole lines or files.
 
-Results go to stdout; diagnostics go to stderr. The reports `inspect`, `validate`, `schema`, `stats` and `freq` accept `--json` anywhere before `--`. They then emit versioned JSON objects and JSON diagnostics, even for a usage error earlier on the command line. After `--`, `--json` is a filename. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data. In a pipeline, [check every stage](#check-pipelines).
+Results go to stdout; diagnostics go to stderr. The reports `inspect`, `validate`, `schema`, `stats`, `freq` and `fastq stats` accept `--json` anywhere before `--`. They then emit versioned JSON objects and JSON diagnostics, even for a usage error earlier on the command line. After `--`, `--json` is a filename. Exit codes: 0 success, 1 library failure, 2 usage error, 3 invalid input, 4 I/O failure. Check the exit code before consuming output: a failed stream may have produced partial data. In a pipeline, [check every stage](#check-pipelines).
 
 Usage errors are reported before opening the input, and a failure to open it
 before any error in its data. A malformed `select` list therefore exits 2 even
@@ -64,7 +65,7 @@ a file or stdin:
 bytes as they are, often with no error: `bx inspect x.gz` then counts the
 bytes and LF bytes of the compressed file.
 
-With the flag, damaged or incomplete input exits 3. There is no line number:
+With the flag, damaged or incomplete input exits 3. There is no line or record number:
 
 ```text
 bx: x.gz: truncated compressed input
@@ -440,3 +441,58 @@ number of data `rows` including missing measurements, and an ordered `groups`
 array. Each entry has a `group` label (`group_hex` for invalid UTF-8) and the
 same eight statistics as an ungrouped result. The sum of count plus missing
 across groups equals rows. No partial report is printed for invalid input.
+
+## Check and summarize FASTQ
+
+```sh
+./bx fastq stats reads.fq
+./bx fastq stats reads.fq.gz --gzip --json
+./bx fastq stats rna.fq --alphabet rna
+```
+
+`fastq stats` reads the whole file, checks every record and then prints one report.
+Exit 0 means that the whole file is valid. A damaged file gives an error and no report:
+
+```text
+bx: reads.fq: record 3, line 12: sequence and quality lengths differ; FASTQ with wrapped lines is not supported
+```
+
+With `--json`, the error has the members `code`, `message`, `record` and `line`.
+
+**What is valid.** Each record has exactly four lines:
+
+| Line | Rule |
+| --- | --- |
+| 1 | `@`, then a name that is not empty. The name ends at the first space or tab. |
+| 2 | Letters of the alphabet, in either case. The line can be empty. |
+| 3 | `+`, alone or followed by the same name. Text after the name is not compared. |
+| 4 | One byte from `!` to `~` for each letter. |
+
+- `--alphabet dna` is the default: A C G T and the ambiguity codes R Y S W K M B D H V N.
+  `--alphabet rna` has U instead of T. Gaps, `.` and `*` are errors.
+- LF and CRLF are both accepted, also mixed. The last line can lack its ending, except that
+  an empty read at the end needs it. Any other carriage return is an error.
+- An empty file is valid and has no records.
+- Blank lines and sequences wrapped over several lines are errors. Repeated names are not
+  checked.
+
+**The report** shows the same values, in this order, as text and JSON:
+
+| Name | Meaning |
+| --- | --- |
+| `records`, `letters` | Number of reads and of bases |
+| `shortest`, `longest`, `mean_length` | Read lengths, empty reads included |
+| `n50` | The largest length L such that reads of length L or more hold at least half of all bases |
+| `gc` | (G + C) / (A + C + G + T + U). Some tools divide by all letters instead. |
+| `other_letters` | Number of ambiguity codes, such as N |
+| `lowest_score`, `highest_score` | Scores are the quality byte minus 33. |
+| `q20`, `q30` | Share of bases with a score of at least 20, or 30 |
+| `mean_error` | Mean probability that a base is wrong, 10^(−score/10) |
+| `mean_quality` | The score of that mean error, with two decimals. It is not the mean of the scores: half Q2 and half Q40 give about Q5. |
+
+Shares are fractions from 0 to 1. Values that are undefined, such as the lengths in a file
+without reads, print as `NA` or JSON `null`. `bx` does not detect the old Phred+64 encoding:
+a lowest score of 31 or more may be a sign of it.
+
+Memory grows with the longest read, not with the number of reads, and has no limit. See
+[compressed input](#read-compressed-input) for untrusted files.

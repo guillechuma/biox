@@ -8,12 +8,12 @@ Report security problems [privately](https://github.com/guillechuma/biox/securit
 ## Test and measure
 
 ```sh
-make test       # C unit, allocation failure, sort, gzip, accuracy, consumer and CLI tests (Python 3, Bash)
+make test       # C unit, allocation failure, sort, gzip, FASTQ, accuracy, consumer and CLI tests (Python 3, Bash)
 make sanitize   # the same tests with ASan and UBSan
 make bench      # Python 3, warm-cache inspect and line iteration throughput
 make bench-freq # verify and time bx, cut/sort/uniq and awk on synthetic tables
 make install    # see the README; make test tries it in temporary directories
-make fuzz       # 10,000 libFuzzer runs each for plain input, gzip and sorting, with seeds
+make fuzz       # 10,000 libFuzzer runs each for plain input, gzip, sorting and FASTQ, with seeds
 make clean
 ```
 

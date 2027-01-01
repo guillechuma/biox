@@ -127,6 +127,28 @@ limits, and an example where a nearby term would mean something different.
   wrong, including any that follow the last member, unless they begin another
   gzip header: that is a cut member.
 
+## Sequences
+
+- **Title** — the bytes after `@` or `>` on the first line of a record. Its **name** ends at the
+  first space or tab; its **description** is everything after that byte.
+- **Sequence record** (`bx_seq`) — borrowed name, description, sequence and quality. Here a
+  record is a read or a FASTA sequence, not a line or a table row.
+- **Read** — one record of a FASTQ file.
+- **Letter** — one byte of a sequence. It counts as it stands: `a` and `A` are both A.
+- **Alphabet** (`bx_alphabet`) — the letters that the caller accepts. It is never detected.
+- **Ambiguity code** — a letter for several possible bases, such as N. Reports count these as
+  **other letters**. They are valid, unlike a byte outside the alphabet.
+- **Quality** — one byte per letter. Its **score** is the byte minus 33, and the error that it
+  stands for is 10^(−score/10). An empty quality belongs to an empty read; no quality means that
+  the record has no scores at all, as in FASTA.
+- **Mean error, mean quality** — the average of those errors over all scored letters, and the
+  score of that average. Not the average of the scores.
+- **N50** — the largest length L such that records of length L or more hold at least half of all
+  letters. Not a median of lengths.
+- **Cause** (`bx_seq_error`) — why a sequence file is malformed. The status says only that it is.
+- **Open record** — in sequence statistics, one that was given in pieces and has not ended. It
+  is not in the counts.
+
 ## Numeric summaries
 
 - **Group** — all rows sharing an exact byte key. Keys are labels, not
@@ -159,5 +181,6 @@ nonzero double.
 unrepresentable size or value, and `BX_LIMIT` signals a configured policy
 limit. Neither is an allocation failure (`BX_NOMEM`). `BX_IO` means a stream
 operation failed. `BX_TRUNCATED` and `BX_CORRUPT` describe compressed input
-only; a failed read of it is still `BX_IO`. `BX_TEMP` means that temporary
+only; a failed read of it is still `BX_IO`. `BX_MALFORMED` means that a sequence file
+breaks its format, and comes with a cause, record and line. `BX_TEMP` means that temporary
 storage failed, not the input or output. Library statuses are not CLI exit codes.

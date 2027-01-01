@@ -32,8 +32,9 @@ COMMANDS = {  # name: (options with their aliases, output formats)
     "schema": ("-d --delimiter --header --missing --json --gzip", TEXT),
     "validate": ("-d --delimiter --header --json --gzip", TEXT),
     "head": ("-n --gzip", BYTES),
+    "fastq stats": ("--alphabet --json --gzip", TEXT),
 }
-REPORTS = ["inspect", "freq", "stats", "schema", "validate"]
+REPORTS = ["inspect", "freq", "stats", "schema", "validate", "fastq stats"]
 SPELLINGS = sorted({option for options, _ in COMMANDS.values() for option in options.split()})
 
 # The syntax column of bx --help, and the notes on an option's scope or need.
@@ -65,6 +66,8 @@ Table options:
 -d, --delimiter BYTE
 --header
 --json
+bx fastq stats [--json] [--] [FILE]
+--alphabet dna|rna
 Any command above:
 --gzip
 bx commands --json
@@ -73,7 +76,7 @@ bx --version
 NOTES = {"--sample": "stats only", "--missing TOKEN": "Stats/schema/filter/sort",
          "--json": "not select/filter/sort", "--where EXPR": "Required",
          "-c, --columns LIST": "Required", "--memory SIZE": "Default 256M, at least 1M",
-         "--temp-dir DIR": "default $TMPDIR or /tmp"}
+         "--temp-dir DIR": "default $TMPDIR or /tmp", "--alphabet dna|rna": "default dna"}
 
 # Between them, a command's rows use every spelling. Each option affects the
 # output, except that select --header needs the empty input further down.
@@ -117,7 +120,16 @@ WORKING = {
         (["-d", "|", "--header"], b"Valid table: 3 rows, 2 columns\n"),
         (["--delimiter", "|", "--json", "--gzip"],
          b'{"schema_version":1,"valid":true,"rows":4,"columns":2,"header":false}\n')],
+    "fastq stats": [
+        (["--alphabet", "rna", "--gzip", "--json"],
+         b'{"schema_version":1,"records":2,"letters":5,"shortest":1,"longest":4,"mean_length":2.5,'
+         b'"n50":4,"gc":0.5,"other_letters":1,"lowest_score":0,"highest_score":40,"q20":0.80000000000000004,'
+         b'"q30":0.80000000000000004,"mean_error":0.20007999999999998,"mean_quality":6.99}\n')],
 }
+
+# The input of each command, if it is not TABLE or, below, COLUMN.
+READS = b"@r\nACNU\n+\nIIII\n@s\nG\n+\n!\n"
+INPUTS = {"fastq stats": READS}
 
 # Text results for files named --json, --gzip and -f. Only the named file has any data.
 COLUMN = b"7\n9\n7\n"
@@ -134,6 +146,8 @@ NAMED = {
     "schema": ([], b"column\ttype\tmissing\n1\ti64\t0\n"),
     "validate": ([], b"Valid table: 3 rows, 1 columns\n"),
 }
+# The same files are no FASTQ, which shows that bx read the named one.
+NOT_FASTQ = "record 1, line 1: expected a record starting with @ (FASTQ) or > (FASTA)"
 
 UNKNOWN = "unknown option; see bx --help"
 MALFORMED = "expected nonempty names or positive positions in --columns"
@@ -190,12 +204,17 @@ def sort_cases():
 def cases():
     """Yield (arguments, stdin, exit code, exact stdout or, on failure, stderr)."""
     for name, (options, _) in COMMANDS.items():
+        command, data = name.split(), INPUTS.get(name, TABLE)
         for args, output in WORKING[name]:
-            yield [name, *args], gzip.compress(TABLE) if "--gzip" in args else TABLE, 0, output
+            yield [*command, *args], gzip.compress(data) if "--gzip" in args else data, 0, output
         # The missing file shows that the option is rejected before opening it.
         for option in SPELLINGS:
             if option not in options.split():
-                yield [name, "missing", option], b"", 2, text(UNKNOWN)
+                yield [*command, "missing", option], b"", 2, text(UNKNOWN)
+        if name not in NAMED:
+            for file in ["--json", "--gzip", "-f"]:
+                yield [*command, "--", file], b"", 3, text(f"{file}: {NOT_FASTQ}")
+            continue
         args, output = NAMED[name]
         for file in ["--json", "--gzip", "-f"]:
             yield [name, *args, "--", file], b"", 0, output
@@ -207,9 +226,10 @@ def cases():
 
     # --json applies to earlier usage errors too, but not from after --.
     for name in REPORTS:
-        yield [name, "--json", "missing", "--bad"], b"", 2, usage_json(UNKNOWN)
-        yield [name, "missing", "--bad", "--json"], b"", 2, usage_json(UNKNOWN)
-        yield [name, "missing", "--bad", "--", "--json"], b"", 2, text(UNKNOWN)
+        command = name.split()
+        yield [*command, "--json", "missing", "--bad"], b"", 2, usage_json(UNKNOWN)
+        yield [*command, "missing", "--bad", "--json"], b"", 2, usage_json(UNKNOWN)
+        yield [*command, "missing", "--bad", "--", "--json"], b"", 2, text(UNKNOWN)
     yield (["inspect", "missing", "extra", "--json"], b"", 2,
            usage_json("expected at most one file"))
 
@@ -243,7 +263,7 @@ def check(case, cwd):
 def check_tables():
     """The tables must agree with each other before they can judge bx."""
     assert set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", "\n".join(HELP))) == {*SPELLINGS, "--version"}
-    assert set(WORKING) == set(NAMED) == set(COMMANDS)
+    assert set(WORKING) == set(NAMED) | {"fastq stats"} == set(COMMANDS)
     for name, (options, _) in COMMANDS.items():
         used = {arg for args, _ in WORKING[name] for arg in args if arg.startswith("-")}
         assert used == set(options.split()), (name, used)
@@ -253,7 +273,9 @@ def check_help(cwd):
     code, out, err = run(["--help"], b"", cwd)
     assert code == 0 and not err, (code, err)
     lines = [line for line in out.decode().splitlines() if line.startswith("  ")]
-    syntax = [line[:36].strip() for line in lines]
+    # A syntax that does not fit its column has its description on the next line.
+    lines = [line for line in lines if line[:36].strip()]
+    syntax = [(line if len(line) < 40 else line[:36]).strip() for line in lines]
     assert syntax == HELP, "\n".join(difflib.unified_diff(HELP, syntax, "expected", "bx --help", lineterm=""))
     for line, option in zip(lines, syntax):
         assert NOTES.get(option, "") in line[36:], line
