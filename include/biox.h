@@ -132,7 +132,10 @@ typedef struct {
 
 bx_reader bx_reader_init(FILE *stream, void *scratch, size_t capacity);
 bx_status bx_reader_next(bx_reader *reader, bx_slice *chunk);
-/* Does not flush or close. Caller checks final fflush/fclose. */
+/* Does not flush or close. Caller checks final fflush/fclose.
+   For every function that writes to a FILE: open output streams before inputs. A
+   file opened while stdout or another output descriptor is closed can take its
+   number and be overwritten. Input and output must not be the same file. */
 bx_status bx_write(FILE *out, bx_slice bytes);
 
 /* Gzip and BGZF input (ADR 014). Programs that call these functions link with

@@ -27,6 +27,22 @@ only be found in the data and exits 3. Library failures (1) and later read
 failures (4) have no fixed place in this order; see
 [ADR 013](docs/decisions/013-cli-usage-precedence.md).
 
+**Write to another file than the input.** `bx head -n 99999999 a >> a` would
+read its own output and fill the disk. Every command therefore stops with exit 4,
+before reading or writing, if stdout is its input file:
+
+```text
+bx: input and output are the same file (a); write to another file
+```
+
+**`bx sort --text 1 a > a` loses the data, and `bx` cannot prevent it:** the shell
+empties `a` before it starts `bx`. You get the same error, but the file is already
+empty.
+To replace a file, write a new one and rename it: `bx sort --text 1 a > b && mv b a`.
+To append, use `bx head a > b && cat b >> a`. `bx` sees only its own input and
+output: it cannot detect `cat a | bx head >> a`. See
+[ADR 016](docs/decisions/016-same-input-output.md).
+
 ## Read compressed input
 
 **Pass `--gzip` for gzip or BGZF input.** Every file command accepts it, for

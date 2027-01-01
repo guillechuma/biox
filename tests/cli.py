@@ -674,6 +674,103 @@ def test_closed_descriptors():
         assert out.read() == rows
 
 
+# A command that reads its own output never ends. The limit ends it, in any such test.
+GROWTH = 1 << 20
+
+
+def run_shell(args, redirect, cwd, **streams):
+    """Run bx with a shell's redirections and a file size limit."""
+    def limit():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (GROWTH, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+
+    streams = streams or dict(stdin=subprocess.DEVNULL, capture_output=True)
+    return subprocess.run(["/bin/sh", "-c", f'exec "$@" {redirect}', "sh", bx, *args], cwd=cwd,
+                          timeout=TIMEOUT, restore_signals=False, preexec_fn=limit, **streams)
+
+
+def assert_same_file(args, redirect, p, name):
+    message = "input and output are the same file"
+    if "--json" in args:
+        assert json.loads(p.stderr) == dict(schema_version=1, error=dict(
+            code=4, message=message + "; write to another file")), (args, redirect, p)
+    else:
+        assert p.stderr == f"bx: {message} ({name}); write to another file\n".encode(), (args, redirect, p)
+    assert p.returncode == 4 and not p.stdout, (args, redirect, p)
+
+
+def test_same_file():
+    """bx stops before it reads or writes if the output is the input file."""
+    rows = b"".join(b"%d\n" % (i % 1000) for i in range(30000))  # longer than any stdio buffer
+    head, sort = ["head", "-n", "99999999"], ["sort", "--text", "1"]
+    # A sort of this much data would need the directory, which does not exist.
+    spill = [*sort, "--memory", "1M", "--temp-dir", "missing"]
+    commands = [head, ["filter", "--where", "1 >= 0"], ["select", "-c", "1"], sort, spill, ["inspect"],
+                ["freq"], ["stats", "-c", "1"], ["schema"], ["validate"]]
+    cases = [(args, "a", ">> a", "a", rows) for args in commands]
+    cases += [([*args, "--json"], "a", ">> a", "a", rows) for args in commands[5:]]
+    for args in [head, sort]:
+        cases += [(args, file, redirect, name, rows) for file, redirect, name in [
+            (None, "< a >> a", "stdin"), ("-", "< a >> a", "stdin"), (None, "<> a >&0", "stdin"),
+            ("a", "1<> a", "a"), ("link", ">> a", "link"), ("a", ">> link", "a"),
+            ("hard", ">> a", "hard"), ("/dev/fd/3", "3< a >> a", "/dev/fd/3")]]
+        cases.append(([*args, "--gzip"], "a", ">> a", "a", gzip.compress(rows, 1)))
+    # Even if nothing would be written, or nothing is left to read.
+    cases += [(["head", "-n", "0"], "a", ">> a", "a", rows), (head, "a", ">> a", "a", b""),
+              (["inspect", "--json"], None, "< a >> a", "stdin", b"")]
+    with tempfile.TemporaryDirectory() as d:
+        table = Path(d, "a")
+        table.touch()
+        Path(d, "link").symlink_to("a")
+        os.link(table, Path(d, "hard"))
+        for args, file, redirect, name, data in cases:
+            table.write_bytes(data)
+            p = run_shell([*args, *[file] * (file is not None)], redirect, d)
+            assert table.read_bytes() == data, (args, file, redirect, "input changed")
+            assert_same_file(args, redirect, p, name)
+        # The shell has emptied this file before bx starts.
+        for file, redirect, name in [("a", "> a", "a"), (None, "< a > a", "stdin")]:
+            table.write_bytes(rows)
+            assert_same_file(sort, redirect, run_shell([*sort, *[file] * (file is not None)], redirect, d), name)
+            assert table.read_bytes() == b""
+        # Errors that come before any input is open still do.
+        table.write_bytes(rows)
+        for args, code, error in [(["head", "-x", "a"], 2, b"unknown option"),
+                                  (["select", "-c", "1,", "a"], 2, b"expected nonempty names"),
+                                  (["head", "missing"], 4, b"cannot open input (missing)")]:
+            p = run_shell(args, ">> a", d)
+            assert p.returncode == code and error in p.stderr and table.read_bytes() == rows, (args, p)
+
+
+def test_different_files():
+    """Only a regular file on both sides is refused."""
+    rows = b"2\n1\n"
+    with tempfile.TemporaryDirectory() as d:
+        table, out = Path(d, "a"), Path(d, "b")
+        table.write_bytes(rows)
+        out.touch()
+        os.link(out, Path(d, "hard"))
+        for args, result in [(["head"], rows), (["sort", "--text", "1"], b"1\n2\n")]:
+            for file, redirect in [("a", "> b"), ("a", ">> b"), ("a", ">> hard"), ("a", "1<> b"), ("-", "< a >> b")]:
+                out.write_bytes(b"")
+                p = run_shell([*args, file], redirect, d)
+                assert (p.returncode, p.stderr, out.read_bytes()) == (0, b"", result), (args, redirect, p)
+            for file, redirect in [("/dev/null", "> /dev/null"), ("-", "< /dev/null >> /dev/null")]:
+                p = run_shell([*args, file], redirect, d)
+                assert (p.returncode, p.stderr) == (0, b""), (args, redirect, p)
+        assert table.read_bytes() == rows
+        # One pipe, then one terminal, as both input and output.
+        os.mkfifo(Path(d, "pipe"))
+        pipe = os.open(Path(d, "pipe"), os.O_RDWR)
+        user, terminal = os.openpty()
+        for write, both, read in [(pipe, pipe, pipe), (user, terminal, user)]:
+            os.write(write, b"1\n")
+            p = run_shell(["head", "-n", "1"], "", d, stdin=both, stdout=both, stderr=subprocess.PIPE)
+            assert (p.returncode, p.stderr) == (0, b"") and os.read(read, 1) == b"1", p
+        for fd in [pipe, user, terminal]:
+            os.close(fd)
+
+
 # 1. Late failure.
 test_late_failure()
 test_readme_recipe()
@@ -687,4 +784,7 @@ test_closed_stdout()
 # 4. Closed standard descriptors.
 test_input_unchanged()
 test_closed_descriptors()
+# 5. Output to the input file.
+test_same_file()
+test_different_files()
 print("CLI tests passed")

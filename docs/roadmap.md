@@ -79,6 +79,7 @@ support separate from general table and byte-stream semantics.
 - [013 — CLI usage precedence](decisions/013-cli-usage-precedence.md)
 - [014 — Compressed input](decisions/014-compressed-input.md)
 - [015 — External sort](decisions/015-external-sort.md)
+- [016 — Same input and output file](decisions/016-same-input-output.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

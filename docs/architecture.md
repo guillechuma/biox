@@ -231,7 +231,15 @@ where `bx` opens its input, moves the file above descriptor 2. Only a sort opens
 files after that, and it requires an open stdout. So if stdout is open, `bx` also
 opens `/dev/null` on a closed stdin or stderr, in the direction that makes its use
 fail as before. If `/dev/null` is missing, only that second step is lost. The
-library opens no input and does not check this for C callers.
+library opens no input and does not check this for C callers: `biox.h` tells them
+to open outputs first.
+
+## Output to the input file
+
+After opening the input, `run` in `cli.c` compares it with stdout, once for all
+commands ([ADR 016](decisions/016-same-input-output.md)). It calls `fstat` on both
+descriptors, not `stat` on a path, so links, `-` and redirections need no special
+cases. If stdout is closed, `fstat` fails and the rules above apply.
 
 ## Closing stdout
 

@@ -12,6 +12,7 @@
 #include <fenv.h>
 #include <inttypes.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void usage(FILE *out)
@@ -72,6 +73,14 @@ static int io_error(const char *operation, const char *path, int err, int json)
     else
         fprintf(stderr, "bx: cannot %s (%s): %s\n", operation, path,
                 err ? strerror(err) : "I/O error");
+    return 4;
+}
+
+static int same_file_error(const char *source, int json)
+{
+    if (json)
+        return fail(4, "input and output are the same file; write to another file", json);
+    fprintf(stderr, "bx: input and output are the same file (%s); write to another file\n", source);
     return 4;
 }
 
@@ -169,6 +178,16 @@ static FILE *open_input(const char *path)
             if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", fd ? O_RDONLY : O_WRONLY) < 0)
                 break;
     return in;
+}
+
+/* Whether output would go into the input file. Only regular files count: using one
+   terminal, pipe or device for both is normal. False if stdout is closed. */
+static int is_stdout(FILE *in)
+{
+    struct stat input, output;
+    return !fstat(fileno(in), &input) && !fstat(fileno(stdout), &output) &&
+           S_ISREG(input.st_mode) && S_ISREG(output.st_mode) &&
+           input.st_dev == output.st_dev && input.st_ino == output.st_ino;
 }
 
 /* The caller frees sorting, whatever the result. */
@@ -360,6 +379,12 @@ static int run(int argc, char **argv, cli_sort *sorting)
         return io_error("open input", path, open_errno, json);
     }
     const char *source = in == stdin ? "stdin" : path;
+    if (is_stdout(in)) {
+        if (in != stdin)
+            fclose(in);
+        cli_columns_free(&projection);
+        return same_file_error(source, json);
+    }
     uint8_t scratch[65536], compressed[65536];
     /* Nothing has read from the stream, so its descriptor is at the start. */
     bx_gzip_source decoder = bx_gzip_source_init(fileno(in), compressed, sizeof compressed);
