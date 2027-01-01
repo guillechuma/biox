@@ -2,6 +2,8 @@
 
 C17 building blocks for bioinformatics data tools. `bx` is a small CLI built on the public API in [`include/biox.h`](include/biox.h). This first version handles raw byte streams and plain tables, not biological formats. Both read gzip and BGZF, but only on request: [pass `--gzip`](#read-compressed-input) to `bx`, or use a [gzip reader](#read-gzip-and-bgzf) in C.
 
+**Status: early version (0.x).** The C interface, command options and JSON output may still change between versions.
+
 ## Build and try
 
 On macOS or Linux, use Make, a C17 compiler and zlib 1.2.11 or later with its header (in the macOS SDK; `zlib1g-dev` on Debian and Ubuntu). `bx` links zlib; C programs need it only to read gzip. The build uses system libc and libm; numeric parsing requires `newlocale` and `strtod_l` (macOS or glibc Linux). The checkout directory can have any name.
@@ -758,8 +760,7 @@ against adversarial collisions. Individual deletion is not supported.
 ## Development
 
 Start with the [contributor guide](AGENTS.md), [roadmap and decisions](docs/roadmap.md)
-and [coding conventions](docs/conventions.md). The next milestone is an
-[independent foundation audit](docs/audit/001-foundation-prompt.md).
+and [coding conventions](docs/conventions.md).
 
 The [principles](docs/principles.md), [goals](docs/goals.md) and
 [research protocol](docs/research/README.md) are usable without an agent.
