@@ -681,6 +681,7 @@ GROWTH = 1 << 20
 def run_shell(args, redirect, cwd, **streams):
     """Run bx with a shell's redirections and a file size limit."""
     def limit():
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (GROWTH, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
 
@@ -718,6 +719,9 @@ def test_same_file():
     # Even if nothing would be written, or nothing is left to read.
     cases += [(["head", "-n", "0"], "a", ">> a", "a", rows), (head, "a", ">> a", "a", b""),
               (["inspect", "--json"], None, "< a >> a", "stdin", b"")]
+    # Invalid data is not reported, because it is not read.
+    cases += [(["stats"], "a", ">> a", "a", b"x\n"), (["stats", "--json"], "a", ">> a", "a", b"x\n"),
+              (["validate"], "a", ">> a", "a", b"1\t2\n3\n")]
     with tempfile.TemporaryDirectory() as d:
         table = Path(d, "a")
         table.touch()
@@ -740,6 +744,31 @@ def test_same_file():
                                   (["head", "missing"], 4, b"cannot open input (missing)")]:
             p = run_shell(args, ">> a", d)
             assert p.returncode == code and error in p.stderr and table.read_bytes() == rows, (args, p)
+
+
+def test_same_file_unread():
+    """The refusal leaves an inherited input at its offset."""
+    with tempfile.TemporaryDirectory() as d:
+        table = Path(d, "a")
+        for args in [["head"], ["stats"], ["sort", "--text", "1"]]:
+            for start in [0, 2]:
+                table.write_bytes(b"1\n2\n3\n")
+                stdin = os.open(table, os.O_RDONLY)
+                # At exit, libc can undo what it read ahead. If SIGPIPE ends bx at its
+                # message, that does not happen, so any read shows.
+                closed, stderr = os.pipe()
+                os.close(closed)
+                for stream in [subprocess.PIPE, stderr]:
+                    os.lseek(stdin, start, os.SEEK_SET)
+                    p = run_shell(args, ">> a", d, stdin=stdin, stdout=subprocess.PIPE, stderr=stream)
+                    offset = os.lseek(stdin, 0, os.SEEK_CUR)
+                    assert offset == start, (args, start, offset, p)
+                    if stream == stderr:
+                        assert p.returncode == -signal.SIGPIPE, (args, p)
+                    else:
+                        assert_same_file(args, ">> a", p, "stdin")
+                os.close(stdin)
+                os.close(stderr)
 
 
 def test_different_files():
@@ -786,5 +815,6 @@ test_input_unchanged()
 test_closed_descriptors()
 # 5. Output to the input file.
 test_same_file()
+test_same_file_unread()
 test_different_files()
 print("CLI tests passed")

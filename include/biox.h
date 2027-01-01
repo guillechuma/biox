@@ -314,7 +314,8 @@ typedef struct {
 bx_status bx_predicate_parse(bx_slice expression, bx_predicate *out);
 bx_status bx_predicate_test(const bx_predicate *predicate, bx_value value, int *matches);
 /* Consume a fresh table. Preserve its header and matching raw rows.
-   Errors may follow partial output. Caller flushes/closes out. */
+   Errors may follow partial output. Caller flushes/closes out, which must not
+   be the input file (see bx_write). */
 bx_status bx_filter(bx_table *table, const bx_predicate *predicate,
                     bx_slice missing_token, FILE *out);
 
@@ -489,7 +490,8 @@ bx_status bx_inspect(bx_reader *reader, bx_stats *result);
 /* Copy up to this many lines, stopping exactly after the last LF. Returns
    without waiting for more input on a live FILE. Other threads cannot use in
    during the call, or out from the first byte of a line to its last. Locks in,
-   then out: a thread that holds out must not wait for in. */
+   then out: a thread that holds out must not wait for in. Can run forever if
+   out is the file of in: see bx_write. */
 bx_status bx_head(FILE *in, FILE *out, uint64_t lines);
 /* The same for any reader, such as gzip. Writes whole chunks up to the last
    requested LF and buffers no lines. Discards the rest of that chunk and does
