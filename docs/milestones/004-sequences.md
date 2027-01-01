@@ -3,7 +3,7 @@
 Read, check and summarize sequence files from the library and `bx`. This is the
 first biological format, so it also fixes how biox represents a sequence. Use the
 [workflow](../workflow.md) for individual assignments. **Plan approved
-2027-01-01.** Q1 is done and ADR 018 is accepted. Q2 is next and needs its own brief.
+2027-01-01.** Q1 and Q2 are done and ADR 018 is accepted. Q3 is next and needs its own brief.
 
 **Outcome.** A C program can iterate over FASTQ reads and FASTA sequences of any
 length, and trust that a damaged file is an error. `bx fastq stats` and
@@ -52,9 +52,10 @@ Follow the [research protocol](../research/README.md); report as
 - Check that printed results are the same on every system. `log10` may differ in the
   last digit.
 
-## Q2 — FASTQ
+## Q2 — FASTQ (done)
 
-Library, tests, `bx fastq stats` and documentation.
+Library, tests, `bx fastq stats` and documentation. Integrated 2027-01-02 at `348b6ca`.
+The statistics functions for pieces and the FASTA output of `bx_seq_write` are ready for Q3.
 
 ## Q3 — FASTA
 

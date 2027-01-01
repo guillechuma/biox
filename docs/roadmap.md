@@ -2,10 +2,10 @@
 
 ## Foundation checkpoint
 
-The static library and CLI currently cover byte streams, delimited tables,
+The static library and CLI currently cover byte streams, delimited tables, FASTQ,
 typed comparisons, sorting, schema inference and single-pass aggregations. The
-nine commands are `inspect`, `head`, `validate`, `select`, `schema`, `filter`,
-`sort`, `freq` and `stats` (including grouped summaries). See the
+ten commands are `inspect`, `head`, `validate`, `select`, `schema`, `filter`,
+`sort`, `freq`, `stats` (including grouped summaries) and `fastq stats`. See the
 [command line](cli.md) and [library](library.md) guides for actual semantics and limitations. This is an
 experimental foundation, not a stable ABI or a release assessment.
 
@@ -31,7 +31,7 @@ calibrate after the audit, not pre-existing release thresholds.
 
 [FASTQ and FASTA](milestones/004-sequences.md) adds the first biological formats.
 [ADR 018](decisions/018-sequences.md) settles the contract, following this
-[study](research/005-sequences.md). FASTQ (Q2) is next.
+[study](research/005-sequences.md). FASTQ (Q2) is done. FASTA (Q3) is next.
 
 ## Closed milestones
 
