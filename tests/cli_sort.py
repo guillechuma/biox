@@ -290,10 +290,10 @@ def check_kill(root):
     assert not os.listdir(folder)
 
 
-def check_readme(root):
-    """Run the first example as it stands."""
-    readme = Path(__file__).resolve().parent.parent.joinpath("README.md").read_text(encoding="utf-8")
-    section = readme.split("\n## Sort rows\n")[1].split("\n## ")[0]
+def check_guide(root):
+    """Run the first example in docs/cli.md as it stands."""
+    guide = Path(__file__).resolve().parent.parent.joinpath("docs/cli.md").read_text(encoding="utf-8")
+    section = guide.split("\n## Sort rows\n")[1].split("\n## ")[0]
     blocks = re.findall(r"^```(\w+)\n(.*?)^```$", section, re.M | re.S)
     assert [language for language, _ in blocks[:2]] == ["sh", "text"], blocks
     (root / "bx").symlink_to(bx)
@@ -307,7 +307,7 @@ def main():
         jobs = [pool.submit(check_memory, i) for i in range(4)]
         jobs += [pool.submit(check, *args) for check, args in [
             (check_passes, []), (check_examples, []), (check_input_errors, [root]),
-            (check_temporary, [root]), (check_kill, [root]), (check_readme, [root])]]
+            (check_temporary, [root]), (check_kill, [root]), (check_guide, [root])]]
         jobs += [pool.submit(check_model, i) for i in range(100)]
         for job in jobs:
             job.result()

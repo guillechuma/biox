@@ -9,7 +9,7 @@ plain delimited tables. The library is the product; `bx` is its first client.
 1. Check `git status --short`. Preserve existing work. Read the requested
    task before changing anything; an audit is not permission to fix findings.
 2. Read [the public API](include/biox.h) and the relevant
-   [README examples](README.md), [glossary](docs/glossary.md),
+   [command line](docs/cli.md) or [library](docs/library.md) guide, [glossary](docs/glossary.md),
    [architecture](docs/architecture.md) and [conventions](docs/conventions.md).
 3. See [the roadmap](docs/roadmap.md) for priorities and links to the
    decisions behind them. Treat decisions as context, not proof of correctness.

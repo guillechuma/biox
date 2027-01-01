@@ -6,7 +6,7 @@ The static library and CLI currently cover byte streams, delimited tables,
 typed comparisons, sorting, schema inference and single-pass aggregations. The
 nine commands are `inspect`, `head`, `validate`, `select`, `schema`, `filter`,
 `sort`, `freq` and `stats` (including grouped summaries). See the
-[README](../README.md) for actual semantics and limitations. This is an
+[command line](cli.md) and [library](library.md) guides for actual semantics and limitations. This is an
 experimental foundation, not a stable ABI or a release assessment.
 
 ## Decision framework

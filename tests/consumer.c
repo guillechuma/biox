@@ -1,4 +1,4 @@
-/* The README's Embed example: only the public header and the library archive.
+/* The README's C example: only the public header and the library archive.
    cli.py compares its counts with bx inspect. */
 #include "biox.h"
 #include <inttypes.h>

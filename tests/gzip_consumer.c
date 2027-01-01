@@ -1,4 +1,4 @@
-/* The README's gzip example. gzip_cases.py compares it with the plain input. */
+/* The gzip example in docs/library.md. gzip_cases.py compares it with the plain input. */
 #include "biox.h"
 #include <inttypes.h>
 

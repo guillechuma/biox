@@ -455,7 +455,7 @@ def pipeline(*stages, data):
 
 
 def shell_block(shell, block, cwd):
-    """Run a README block, returning its status and interleaved output."""
+    """Run a block from docs/cli.md, returning its status and interleaved output."""
     with tempfile.TemporaryFile() as output:
         child = subprocess.Popen([shell, "-c", block], cwd=cwd, stdin=subprocess.DEVNULL,
                                  stdout=output, stderr=output, start_new_session=True,
@@ -494,10 +494,10 @@ def test_late_failure():
                                    max=4, sum=4, mean=4, variance=0, stddev=0)
 
 
-def test_readme_recipe():
-    """Run the README's own text, so that it cannot drift from what is tested."""
-    readme = Path(__file__).resolve().parent.parent.joinpath("README.md").read_text(encoding="utf-8")
-    section = readme.split("\n## Check pipelines\n")[1].split("\n## ")[0]
+def test_guide_recipe():
+    """Run the text of docs/cli.md, so that it cannot drift from what is tested."""
+    guide = Path(__file__).resolve().parent.parent.joinpath("docs/cli.md").read_text(encoding="utf-8")
+    section = guide.split("\n## Check pipelines\n")[1].split("\n## ")[0]
     blocks = re.findall(r"^```(\w+)\n(.*?)^```$", section, re.M | re.S)
     assert [language for language, _ in blocks] == ["bash", "text", "bash"], blocks
     (_, statuses), (_, transcript), (_, recipe) = blocks
@@ -505,7 +505,7 @@ def test_readme_recipe():
     # macOS has an old /bin/bash, often with a newer one first in PATH.
     shells = {os.path.realpath(p) for p in [shutil.which("bash"), "/bin/bash"]
               if p and os.path.exists(p)}
-    assert shells, "bash not found: it is required to test the README pipeline recipe"
+    assert shells, "bash not found: it is required to test the pipeline recipe"
     for shell in sorted(shells):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as seen:
             # Each stage lists the directory first, to show where output is staged.
@@ -802,7 +802,7 @@ def test_different_files():
 
 # 1. Late failure.
 test_late_failure()
-test_readme_recipe()
+test_guide_recipe()
 # 2. Closed consumer.
 test_closed_consumer()
 test_early_consumer()
