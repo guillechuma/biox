@@ -1,4 +1,5 @@
 import errno
+import gzip
 import itertools
 import json
 import math
@@ -620,6 +621,59 @@ def test_closed_stdout():
             assert table.read_bytes() == data
 
 
+def test_input_unchanged():
+    """A file must not take a closed standard descriptor: output would overwrite it."""
+    rows = b"".join(b"%d\n" % i for i in range(30000))  # longer than any stdio buffer
+    text, packed = ["/dev/fd/3"], ["--gzip", "/dev/fd/3"]
+    cases = [(args + text, rows, 0) for args in [
+        ["head", "-n", "99999999"], ["filter", "--where", "1 >= 0"], ["select", "-c", "1"],
+        ["sort", "--text", "1"], ["freq"], ["freq", "--json"], ["stats", "-c", "1", "--group-by", "1"]]]
+    cases += [(args + packed, gzip.compress(rows, 1), 0) for args in [
+        ["head", "-n", "99999999"], ["filter", "--where", "1 >= 0"], ["select", "-c", "1"]]]
+    cases += [(args + text, rows + b"bad\n", 3) for args in [
+        ["stats"], ["stats", "--json"], ["filter", "--where", "1 < 0"]]]
+    with tempfile.TemporaryDirectory() as d:
+        table = Path(d, "table")
+        for args, data, code in cases:
+            expected = None
+            for closed in ["", ">&-", "<&- >&-", "2>&-", "<&- 2>&-", "<&- >&- 2>&-"]:
+                table.write_bytes(data)
+                # macOS opens /dev/fd/3 as a duplicate, here writable. Linux opens
+                # the file again, only for reading.
+                p = subprocess.run(["/bin/sh", "-c", f'exec "$@" 3<>"$0" {closed}', str(table), bx, *args],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+                assert table.read_bytes() == data, (args, closed, "input changed")
+                if " >&-" in " " + closed and not code:
+                    assert p.returncode == 4 and not p.stdout, (args, closed, p.returncode)
+                    if "2>&-" not in closed:
+                        assert_write_error(args, p)
+                    continue
+                expected = expected or p
+                assert p.returncode == code and p.stdout == expected.stdout, (args, closed, p.returncode)
+                assert p.stderr == (b"" if "2>&-" in closed else expected.stderr), (args, closed, p.stderr)
+                assert bool(p.stdout) == (code == 0), (args, closed)
+
+
+def test_closed_descriptors():
+    """/dev/stdin still fails if stdin is closed. Temporary files do not get descriptor 2."""
+    for path in ["-", "/dev/stdin", "/dev/fd/0"]:
+        p = subprocess.run(["/bin/sh", "-c", 'exec "$@" <&-', "sh", bx, "inspect", path],
+                           capture_output=True, timeout=TIMEOUT)
+        assert p.returncode == 4 and not p.stdout and p.stderr.endswith(b"\n"), (path, p)
+    if not os.path.exists("/proc/self/fd"):
+        return
+    with tempfile.TemporaryFile() as out, subprocess.Popen(
+            ["/bin/sh", "-c", 'exec "$@" 2>&-', "sh", bx, "sort", "--text", "1", "--memory", "1M"],
+            stdin=subprocess.PIPE, stdout=out) as p:
+        rows = b"1\n" * (1 << 20)
+        p.stdin.write(rows)  # returns once all but a pipe's worth is read, so after a spill
+        taken = os.readlink(f"/proc/{p.pid}/fd/2")
+        p.stdin.close()
+        assert p.wait(timeout=TIMEOUT) == 0 and taken == os.devnull, (p.returncode, taken)
+        out.seek(0)
+        assert out.read() == rows
+
+
 # 1. Late failure.
 test_late_failure()
 test_readme_recipe()
@@ -630,4 +684,7 @@ test_early_consumer()
 test_write_error()
 test_write_error_in_value()
 test_closed_stdout()
+# 4. Closed standard descriptors.
+test_input_unchanged()
+test_closed_descriptors()
 print("CLI tests passed")

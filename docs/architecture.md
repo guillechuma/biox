@@ -210,9 +210,9 @@ like the number, and then what rounding lost. This orders like `bx_compare`.
 
 **CLI.** `cli_sort.c` holds what only `bx sort` needs. It alone reads `TMPDIR`.
 
-- If stdout is closed, `bx sort` stops before opening anything. A temporary file
-  would otherwise get descriptor 1, and the output would overwrite it. C callers
-  must also pass an open stream. Other commands need stdout only for output.
+- If stdout is closed, `bx sort` stops before opening anything, because it cannot
+  succeed. Other commands need stdout only for output. C callers must pass an open
+  stream: a temporary file could otherwise get its descriptor and be overwritten.
 
 **Tests.** `sort.c` uses the library as built. `sort_small.c` and `fuzz_sort.c`
 compile it with a smaller minimum, run list and buffers, because filling a list
@@ -221,6 +221,17 @@ input also fills it if one key is repeated 20,000 times, but that took 10 s.
 Nothing else differs. `cli_sort.py` compares `bx` with the same model as
 `sort_model.py`. Repeating a key thousands of times gives it several merge passes
 at 1 MiB.
+
+## Closed standard streams
+
+A file opened while stdout is closed gets descriptor 1, and output would go into
+it. On macOS that can overwrite the input: opening `/dev/fd/3` duplicates
+descriptor 3, which may be writable. So `open_input` in `cli.c`, the only place
+where `bx` opens its input, moves the file above descriptor 2. It then opens
+`/dev/null` on each closed standard descriptor, in the direction that makes its use
+fail as before, so that temporary files cannot get one either. If `/dev/null` is
+missing, only that second step is lost. The library opens no input and does not
+check this for C callers.
 
 ## Closing stdout
 

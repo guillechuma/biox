@@ -136,6 +136,42 @@ static int finish(int json)
     return 0;
 }
 
+/* Open path, or use stdin if it is NULL or "-". Neither this file nor one opened
+   later keeps the place of a closed standard stream, where output or diagnostics
+   would overwrite it. Placeholders come after the input: with one on a closed
+   stdin, /dev/stdin would be an empty input on Linux instead of an error. */
+static FILE *open_input(const char *path)
+{
+    FILE *in = stdin;
+    if (path && strcmp(path, "-")) {
+        int fd = open(path, O_RDONLY), low = fd;
+        if (fd >= 0 && fd <= STDERR_FILENO) {
+            fd = fcntl(low, F_DUPFD, STDERR_FILENO + 1);
+            int saved = errno;
+            close(low);
+            errno = saved;
+        }
+        if (fd < 0)
+            return NULL;
+        if (!(in = fdopen(fd, "rb"))) {
+            int saved = errno;
+            close(fd);
+            errno = saved;
+            return NULL;
+        }
+    }
+    /* stdio would take the size of its buffer from the placeholder: 64 KiB on
+       macOS. Keep that of a closed stdout, so that errors come as early. */
+    if (!stdout_is_open())
+        setvbuf(stdout, NULL, _IOFBF, BUFSIZ);
+    /* Using a placeholder fails with EBADF, as if still closed. open returns fd,
+       the lowest free descriptor. Without /dev/null the input is safe all the same. */
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd)
+        if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", fd ? O_RDONLY : O_WRONLY) < 0)
+            break;
+    return in;
+}
+
 /* The caller frees sorting, whatever the result. */
 static int run(int argc, char **argv, cli_sort *sorting)
 {
@@ -314,11 +350,10 @@ static int run(int argc, char **argv, cli_sort *sorting)
     if (numeric && !grouped && name && fegetround() != FE_TONEAREST)
         return fail(1, bx_status_string(BX_FENV), json);
 
-    /* If stdout is closed, a temporary file could take its descriptor and the
-       output would overwrite it. Such a sort cannot succeed anyway. */
+    /* If stdout is closed, a sort cannot succeed. Say so before reading. */
     if (sort && !stdout_is_open())
         return io_error("write stdout", "stdout", errno, 0);
-    FILE *in = !path || !strcmp(path, "-") ? stdin : fopen(path, "rb");
+    FILE *in = open_input(path);
     if (!in) {
         int open_errno = errno;
         cli_columns_free(&projection);
