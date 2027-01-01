@@ -3,6 +3,7 @@
 **Status:** Accepted priorities. Minimum versions below are provisional
 validation targets, not verified support claims. Upstream Clang on Linux
 ARM64 raised from 14 to 16 after the [H06 matrix](../research/002-tier1-matrix.md).
+[ADR 017](017-first-release.md) supersedes the macOS and Apple Clang minimums.
 
 **Decision.** Prioritize the environments used to run pipelines and develop
 on modern Macs. Tier 1 is the intended continuous test matrix: a known

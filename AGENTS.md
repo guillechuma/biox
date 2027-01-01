@@ -72,6 +72,7 @@ Update the Makefile source list and header dependencies for new modules.
 | `make` | Build with C17 and the project's warnings |
 | `make test` | C unit tests and CLI integration tests (Python 3, Bash) |
 | `make sanitize` | Unit and CLI tests with ASan and UBSan |
+| `make install` / `make uninstall` | Copy to or remove from `prefix` (default `/usr/local`) |
 | `make fuzz` | 10,000 runs of each libFuzzer target with a compatible Clang |
 | `make bench` / `make bench-freq` | Stream and frequency benchmarks |
 

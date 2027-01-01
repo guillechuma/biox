@@ -31,6 +31,11 @@ calibrate after the audit, not pre-existing release thresholds.
 
 No next milestone is chosen; plan it with the [development workflow](workflow.md).
 
+The x86-64 run that the checkpoints below require before a release passed on
+2027-01-01 at `fdddd98`, on a physical Intel Core i7-12700 (glibc 2.44, zlib 1.4):
+`make test` and `make sanitize` with GCC 16.2.1 and Clang 23.1.5, and `make fuzz`
+with Clang. Repeat it if library or CLI code changes before the release.
+
 [Sorting with a memory limit](milestones/003-sorting.md) added `bx_sort` and
 `bx sort`, following [ADR 015](decisions/015-external-sort.md) and this
 [study](research/004-sorting.md). Its [checkpoint](audit/004-sorting-checkpoint.md)
@@ -80,6 +85,7 @@ support separate from general table and byte-stream semantics.
 - [014 — Compressed input](decisions/014-compressed-input.md)
 - [015 — External sort](decisions/015-external-sort.md)
 - [016 — Same input and output file](decisions/016-same-input-output.md)
+- [017 — Installation and platforms for the first release](decisions/017-first-release.md)
 
 New records should state the decision, alternatives, consequences and a
 reason to revisit it. When a decision changes, link the superseding record

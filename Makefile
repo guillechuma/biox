@@ -10,6 +10,14 @@ endif
 COMPILE = $(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(WARN) $(FPFLAGS)
 SAN = -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 LIB = build/libbiox.a
+
+# Where "make install" puts files. DESTDIR is only for building packages.
+PREFIX ?= /usr/local
+prefix = $(PREFIX)
+bindir = $(prefix)/bin
+includedir = $(prefix)/include
+libdir = $(prefix)/lib
+INSTALL = install
 LDLIBS += -lm
 # Only for programs that read gzip, such as bx. build/consumer must link without it.
 ZLIB = -lz
@@ -27,7 +35,7 @@ SMALL_SRC = $(filter-out src/gzip%,$(SRC))
 SMALL_LIMITS = -DSORT_MEMORY_MIN=4096 -DSORT_RUNS_MAX=4 -DSORT_BUFFER_MAX=256
 SMALL = $(SMALL_LIMITS) -U_FORTIFY_SOURCE $(foreach f,malloc calloc realloc free newlocale freelocale mkostemp unlink pread pwrite close,-D$(f)=test_$(f))
 
-.PHONY: all clean test sanitize bench bench-freq fuzz
+.PHONY: all clean install uninstall check-paths test sanitize bench bench-freq fuzz
 all: bx $(LIB)
 
 build:
@@ -113,6 +121,7 @@ test: bx build/unit build/alloc build/fenv build/accuracy build/cli-fenv build/c
 	python3 tests/cli_usage.py ./bx
 	python3 tests/cli_gzip.py ./bx
 	python3 tests/cli_sort.py ./bx ./build/cli-fenv
+	python3 tests/install.py '$(MAKE)' '$(CC)'
 
 sanitize: build/alloc-san build/sort-small-san | build
 	$(COMPILE) $(SAN) -pthread -UNDEBUG tests/unit.c $(SRC) $(LDLIBS) $(ZLIB) -o build/unit-san
@@ -166,6 +175,30 @@ fuzz: | build
 	$(COMPILE) -O1 -fsanitize=fuzzer,address,undefined -UNDEBUG $(SMALL_LIMITS) tests/fuzz_sort.c $(SMALL_SRC) $(LDLIBS) -o build/fuzz-sort
 	python3 tests/sort_model.py --seeds build/sort-seeds
 	./build/fuzz-sort -runs=10000 -seed_inputs=@build/sort-seeds/list
+
+check-paths:
+	@for d in '$(prefix)' '$(bindir)' '$(includedir)' '$(libdir)'; do case "$$d" in /*) ;; \
+	*) echo "not an absolute path: $$d" >&2; exit 1;; esac; done
+
+install: check-paths all
+	$(INSTALL) -d '$(DESTDIR)$(bindir)' '$(DESTDIR)$(includedir)' '$(DESTDIR)$(libdir)/pkgconfig'
+	$(INSTALL) -m 755 bx '$(DESTDIR)$(bindir)/bx'
+	$(INSTALL) -m 644 include/biox.h '$(DESTDIR)$(includedir)/biox.h'
+	$(INSTALL) -m 644 $(LIB) '$(DESTDIR)$(libdir)/libbiox.a'
+	@# Static only, so Libs names everything that a program may need to link.
+	@version=$$(sed -n 's/^#define BX_VERSION "\(.*\)"$$/\1/p' include/biox.h) && printf '%s\n' \
+	    'prefix=$(prefix)' 'includedir=$(includedir)' 'libdir=$(libdir)' '' \
+	    'Name: biox' 'Description: Streaming analysis of tabular data' \
+	    'URL: https://github.com/guillechuma/biox' "Version: $$version" \
+	    'Cflags: -I$${includedir}' 'Libs: -L$${libdir} -lbiox -lz -lm' > '$(DESTDIR)$(libdir)/pkgconfig/biox.pc'
+	chmod 644 '$(DESTDIR)$(libdir)/pkgconfig/biox.pc'
+
+# Only the files that install creates, never a directory.
+uninstall: check-paths
+	rm -f '$(DESTDIR)$(bindir)/bx'
+	rm -f '$(DESTDIR)$(includedir)/biox.h'
+	rm -f '$(DESTDIR)$(libdir)/libbiox.a'
+	rm -f '$(DESTDIR)$(libdir)/pkgconfig/biox.pc'
 
 clean:
 	rm -rf build bx

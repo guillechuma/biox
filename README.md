@@ -10,15 +10,37 @@ tables and raw bytes, also compressed with gzip or BGZF, but no biological forma
 
 **Status: early version (0.x).** The C interface, command options and JSON output may still change between versions.
 
-## Build
+## Install
 
-You need macOS or Linux (glibc), Make, a C17 compiler and zlib 1.2.11 or later with its
-header. macOS developer tools include zlib; on Debian and Ubuntu, install `zlib1g-dev`.
+biox builds from source on Linux (glibc, x86-64 or ARM64) and on macOS 15 or later with
+Apple silicon. First install a C compiler, Make and zlib:
+
+| System | Command |
+| --- | --- |
+| Debian, Ubuntu | `sudo apt install git build-essential zlib1g-dev` |
+| Fedora | `sudo dnf install git gcc make zlib-devel` |
+| Arch | `sudo pacman -S --needed git base-devel zlib` |
+| macOS | `xcode-select --install` |
+
+Then build biox and install it in `/usr/local`:
 
 ```sh
+git clone https://github.com/guillechuma/biox.git
+cd biox
 make
-./bx --help
+sudo make install
+bx --version
 ```
+
+**Without `sudo`,** for example on a shared server, install it in your home directory
+and make sure that `~/.local/bin` is in your `PATH`:
+
+```sh
+make install prefix="$HOME/.local"
+```
+
+To remove it, run `make uninstall` with the same `prefix`, and with `sudo` if you used it
+to install. You can also skip the installation and run `./bx` from this directory, as below.
 
 ## Try it
 
@@ -68,9 +90,20 @@ int main(void)
 }
 ```
 
+From this directory, without installing:
+
 ```sh
 cc -std=c17 -Iinclude example.c build/libbiox.a -lm -o example
 ```
+
+With biox installed, from anywhere:
+
+```sh
+cc -std=c17 example.c $(pkg-config --cflags --libs biox) -o example
+```
+
+If `pkg-config` does not find biox, tell it where to look:
+`export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig`, or `$HOME/.local/lib/pkgconfig`.
 
 The [library guide](docs/library.md) covers tables, sorting, gzip, counting and statistics.
 
