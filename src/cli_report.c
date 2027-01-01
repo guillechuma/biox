@@ -30,8 +30,8 @@ static int valid_utf8(bx_slice s)
     return 1;
 }
 
-/* putchar would lock stdout for every byte, which dominates the run time of
-   large reports on macOS. bx prints from one thread. */
+/* putchar would lock stdout for every byte, which can dominate the run time
+   of large reports on macOS. bx prints from one thread. */
 static void print_value(bx_slice s, const char *member, int json)
 {
     int utf8 = valid_utf8(s);
